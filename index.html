@@ -4,30 +4,74 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#10131c">
-<title>HindiAudio WebGPU Test</title>
+<title>HindiAudio WebGPU Model Test</title>
+<script type="importmap">
+{
+  "imports": {
+    "@huggingface/transformers": "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js"
+  }
+}
+</script>
 <style>
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  padding: 20px;
+  padding: 16px;
   background: #10131c;
   color: #f1f3f9;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
-main { max-width: 600px; margin: auto; }
+main {
+  max-width: 640px;
+  margin: 0 auto 36px;
+}
+header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #263046;
+}
+h1 {
+  font-size: 21px;
+  line-height: 1.3;
+  margin: 0 0 6px;
+}
+h2 {
+  font-size: 16px;
+  letter-spacing: 0.02em;
+  margin: 24px 0 6px;
+  color: #d7deee;
+}
+.subtitle {
+  color: #aab2c4;
+  font-size: 13px;
+  line-height: 1.5;
+  display: block;
+}
+.model-pill {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: #1b2231;
+  border: 1px solid #354057;
+  color: #c7d2fe;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .card {
   background: #1b2231;
   border: 1px solid #354057;
   border-radius: 14px;
-  padding: 16px 18px;
-  margin-top: 14px;
+  padding: 15px 16px;
+  margin-top: 12px;
 }
-h2 { font-size: 21px; margin: 0 0 4px; }
 .step-title {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  font-size: 14px;
 }
 .tag {
   font-size: 11px;
@@ -35,15 +79,16 @@ h2 { font-size: 21px; margin: 0 0 4px; }
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: #9aa5be;
+  flex-shrink: 0;
 }
 .status {
-  padding: 12px 13px;
+  padding: 11px 12px;
   background: #111827;
   border: 1px solid #253047;
   border-radius: 9px;
   margin-top: 10px;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -53,39 +98,235 @@ h2 { font-size: 21px; margin: 0 0 4px; }
 }
 .bad {
   color: #fb7185;
-  border-color: rgba(251, 113, 133, 0.35);
+  border-color: rgba(251, 113, 133, 0.38);
+}
+.warn {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.35);
 }
 .muted {
   color: #aab2c4;
 }
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.hindi-text {
+  font-size: 16px;
+  line-height: 1.85;
+  color: #f8fafc;
+}
+.btn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+@media (min-width: 500px) {
+  .btn-group {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .btn-group button {
+    flex: 1 1 150px;
+  }
 }
 button {
   width: 100%;
-  padding: 13px;
-  margin-top: 14px;
-  border: 0;
-  border-radius: 9px;
-  background: #7868ed;
-  color: white;
+  min-height: 46px;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
 }
-button:active { opacity: 0.9; }
-button:disabled { opacity: 0.6; cursor: wait; }
-small { color: #aab2c4; line-height: 1.6; display: block; }
+button:active:not(:disabled) {
+  opacity: 0.88;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: #7868ed;
+  color: #ffffff;
+}
+.btn-run {
+  background: #16a34a;
+  color: #ffffff;
+}
+.btn-secondary {
+  background: #242e42;
+  border-color: #3d4b66;
+  color: #e5eaf5;
+}
+.progress-wrap {
+  margin-top: 10px;
+  display: none;
+}
+.progress-wrap.visible {
+  display: block;
+}
+.progress-bar-bg {
+  width: 100%;
+  height: 10px;
+  background: #0d1320;
+  border: 1px solid #2b3854;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #7868ed, #4ade80);
+  transition: width 0.2s ease;
+}
+.progress-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #aab2c4;
+}
+.file-list {
+  margin-top: 8px;
+  padding: 10px 11px;
+  background: #0e1422;
+  border: 1px solid #24304a;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #c4cde0;
+  max-height: 170px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prompt-box {
+  margin-top: 10px;
+  padding: 11px 12px;
+  background: #111827;
+  border: 1px solid #253047;
+  border-radius: 9px;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: #d4dceb;
+}
+.prompt-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8f9bb3;
+  margin-bottom: 4px;
+  display: block;
+}
+.prompt-divider {
+  border: 0;
+  border-top: 1px solid #253047;
+  margin: 10px 0;
+}
+.section-divider {
+  border: 0;
+  border-top: 1px solid #263046;
+  margin: 26px 0 6px;
+}
 </style>
 </head>
 <body>
 <main>
-  <h2>HindiAudio WebGPU Diagnostic</h2>
-  <small>Natural Narration Engine &middot; Device compatibility test</small>
+  <header>
+    <h1>HindiAudio WebGPU Model Test</h1>
+    <span class="subtitle">Natural Narration Engine &middot; Browser-side Transformers.js v3 WebGPU inference test</span>
+    <span class="model-pill">onnx-community/Qwen2.5-0.5B-Instruct</span>
+  </header>
 
-  <button id="test" type="button">Run GPU Test Again</button>
+  <h2>Transformers.js WebGPU Inference Test</h2>
+  <span class="subtitle">Runs strictly in-browser on WebGPU (no API keys, no CPU fallback, manual model load only).</span>
+
+  <div class="btn-group">
+    <button id="load-model-btn" class="btn-primary" type="button">Load AI Model</button>
+    <button id="run-hindi-btn" class="btn-run" type="button" disabled>Run Hindi Test</button>
+    <button id="clear-results-btn" class="btn-secondary" type="button">Clear Results</button>
+  </div>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Transformers.js Runtime Import Status</b>
+      <span class="tag">v3.8.1 CDN</span>
+    </div>
+    <div id="runtime-status" class="status muted">Importing @huggingface/transformers@3.8.1...</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Model Loading Status</b>
+      <span class="tag">WebGPU Only</span>
+    </div>
+    <div id="model-status" class="status muted">Idle. Press "Load AI Model" to download and initialize onnx-community/Qwen2.5-0.5B-Instruct on WebGPU.</div>
+    <div id="progress-wrap" class="progress-wrap">
+      <div class="progress-bar-bg">
+        <div id="progress-bar-fill" class="progress-bar-fill"></div>
+      </div>
+      <div class="progress-meta">
+        <span id="progress-label">Preparing download...</span>
+        <span id="progress-percent">0%</span>
+      </div>
+      <div id="file-progress-list" class="file-list"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Hindi Test Prompt</b>
+      <span class="tag">Max 100 Tokens</span>
+    </div>
+    <div class="prompt-box">
+      <span class="prompt-label">Instruction</span>
+      <div id="instruction-preview"></div>
+      <hr class="prompt-divider">
+      <span class="prompt-label">Test Paragraph</span>
+      <div id="paragraph-preview"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>WebGPU Inference Status</b>
+      <span class="tag">Generation</span>
+    </div>
+    <div id="inference-status" class="status muted">Waiting for model to load.</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Generated Hindi Output</b>
+      <span class="tag">Output</span>
+    </div>
+    <div id="generated-output" class="status muted">No output yet. Load the model and press "Run Hindi Test".</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Error Details</b>
+      <span class="tag">Diagnostics</span>
+    </div>
+    <div id="error-details" class="status muted mono">None.</div>
+  </section>
+
+  <hr class="section-divider">
+
+  <h2>WebGPU Device Diagnostic</h2>
+  <span class="subtitle">Independent browser &amp; GPU hardware compatibility checks</span>
+
+  <div class="btn-group">
+    <button id="test" class="btn-secondary" type="button">Run GPU Test Again</button>
+  </div>
 
   <section class="card">
     <div class="step-title">
@@ -144,17 +385,451 @@ small { color: #aab2c4; line-height: 1.6; display: block; }
   </section>
 </main>
 
-<script>
-let activeRunId = 0;
+<script type="module">
+const MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+const TRANSFORMERS_VERSION = '3.8.1';
+const MAX_NEW_TOKENS = 100;
 
-function setStatus(element, text, state, isMono) {
+const HINDI_INSTRUCTION =
+  'इस अनुच्छेद को Balanced Natural Hindi में बदलें। पुराने और अर्थपूर्ण हिंदी-उर्दू शब्द सुरक्षित रखें। कठिन और लंबे वाक्यों को स्वाभाविक बोलचाल की हिंदी में सरल करें। कहानी का अर्थ, घटनाएँ, भाव और लेखक की शैली न बदलें। कोई नई घटना या जानकारी न जोड़ें। केवल संशोधित अनुच्छेद दें।';
+
+const HINDI_TEST_PARAGRAPH =
+  'बारिश कब की थम चुकी थी, लेकिन मैंने अपनी प्लास्टिक की बरसाती उतारने का उपक्रम नहीं किया था।';
+
+// DOM Elements — Model Test
+const loadModelBtn = document.getElementById('load-model-btn');
+const runHindiBtn = document.getElementById('run-hindi-btn');
+const clearResultsBtn = document.getElementById('clear-results-btn');
+const runtimeStatusBox = document.getElementById('runtime-status');
+const modelStatusBox = document.getElementById('model-status');
+const progressWrap = document.getElementById('progress-wrap');
+const progressBarFill = document.getElementById('progress-bar-fill');
+const progressLabel = document.getElementById('progress-label');
+const progressPercent = document.getElementById('progress-percent');
+const fileProgressList = document.getElementById('file-progress-list');
+const inferenceStatusBox = document.getElementById('inference-status');
+const generatedOutputBox = document.getElementById('generated-output');
+const errorDetailsBox = document.getElementById('error-details');
+const instructionPreview = document.getElementById('instruction-preview');
+const paragraphPreview = document.getElementById('paragraph-preview');
+
+// DOM Elements — WebGPU Diagnostic
+const diagnosticBtn = document.getElementById('test');
+const secureBox = document.getElementById('secure');
+const gpuBox = document.getElementById('gpu');
+const adapterStepBox = document.getElementById('adapter-step');
+const adapterInfoBox = document.getElementById('adapter-info');
+const deviceCreateBox = document.getElementById('device-create');
+const deviceDestroyBox = document.getElementById('device-destroy');
+const resultBox = document.getElementById('result');
+
+instructionPreview.textContent = HINDI_INSTRUCTION;
+paragraphPreview.textContent = HINDI_TEST_PARAGRAPH;
+
+// State
+let pipelineFn = null;
+let transformersEnv = null;
+let generator = null;
+let activeDtype = null;
+let isLoadingModel = false;
+let isRunningInference = false;
+let activeDiagRunId = 0;
+
+function setStatus(element, text, state, extraClass) {
   element.textContent = text;
   const classes = ['status'];
   if (state) classes.push(state);
-  if (isMono) classes.push('mono');
+  if (extraClass) classes.push(extraClass);
   element.className = classes.join(' ');
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function formatErrorDetails(error, stage) {
+  const lines = [];
+  if (stage) lines.push('Stage: ' + stage);
+  if (error instanceof Error) {
+    lines.push('Name: ' + (error.name || 'Error'));
+    lines.push('Message: ' + (error.message || '(no message)'));
+    if (error.cause !== undefined) {
+      const causeText = error.cause instanceof Error
+        ? (error.cause.name + ': ' + error.cause.message)
+        : String(error.cause);
+      lines.push('Cause: ' + causeText);
+    }
+    if (error.stack) {
+      lines.push('Stack:\n' + error.stack);
+    }
+  } else if (error && typeof error === 'object') {
+    try {
+      lines.push(JSON.stringify(error, null, 2));
+    } catch (_) {
+      lines.push(String(error));
+    }
+  } else {
+    lines.push('Error: ' + String(error));
+  }
+  return lines.join('\n');
+}
+
+function showError(error, stage) {
+  setStatus(errorDetailsBox, formatErrorDetails(error, stage), 'bad', 'mono');
+}
+
+function clearError() {
+  setStatus(errorDetailsBox, 'None.', 'muted', 'mono');
+}
+
+// ---------------------------------------------------------------------------
+// 1. Transformers.js Runtime Import (pinned v3.8.1 via importmap, no model load)
+// ---------------------------------------------------------------------------
+async function importTransformersRuntime() {
+  if (pipelineFn) return true;
+
+  setStatus(
+    runtimeStatusBox,
+    'Importing pipeline from @huggingface/transformers@' + TRANSFORMERS_VERSION + '...',
+    'muted'
+  );
+
+  try {
+    const mod = await import('@huggingface/transformers');
+    if (!mod || typeof mod.pipeline !== 'function') {
+      throw new Error('Imported @huggingface/transformers module does not export a pipeline() function.');
+    }
+
+    pipelineFn = mod.pipeline;
+    transformersEnv = mod.env || null;
+    if (transformersEnv) {
+      transformersEnv.allowLocalModels = false;
+    }
+
+    setStatus(
+      runtimeStatusBox,
+      'PASS: Imported pipeline from @huggingface/transformers@' + TRANSFORMERS_VERSION + '.',
+      'good'
+    );
+    return true;
+  } catch (error) {
+    const msg = error && error.message ? error.message : String(error);
+    setStatus(runtimeStatusBox, 'FAIL: Could not import @huggingface/transformers (' + msg + ').', 'bad');
+    showError(error, 'Transformers.js Runtime Import');
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Manual Model Loading (WebGPU only, no silent CPU fallback)
+// ---------------------------------------------------------------------------
+async function requireWebGpuAdapterForModel() {
+  if (!window.isSecureContext) {
+    throw new Error('WebGPU requires a Secure Context (HTTPS or localhost).');
+  }
+  if (!('gpu' in navigator) || !navigator.gpu || typeof navigator.gpu.requestAdapter !== 'function') {
+    throw new Error('navigator.gpu is unavailable in this browser. Refusing to fall back to CPU.');
+  }
+
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) {
+    throw new Error('navigator.gpu.requestAdapter() returned null. No WebGPU adapter available; refusing CPU fallback.');
+  }
+
+  let hasF16 = false;
+  try {
+    hasF16 = Boolean(adapter.features && typeof adapter.features.has === 'function' && adapter.features.has('shader-f16'));
+  } catch (_) {
+    hasF16 = false;
+  }
+
+  return { adapter, hasF16 };
+}
+
+async function loadModel() {
+  if (isLoadingModel || generator) return;
+
+  isLoadingModel = true;
+  loadModelBtn.disabled = true;
+  runHindiBtn.disabled = true;
+  clearResultsBtn.disabled = true;
+  clearError();
+
+  const fileStates = new Map();
+
+  function renderProgress(statusHint) {
+    progressWrap.classList.add('visible');
+
+    let totalBytes = 0;
+    let loadedBytes = 0;
+    let percentSum = 0;
+    let percentCount = 0;
+    const lines = [];
+
+    for (const [file, info] of fileStates.entries()) {
+      const pct = Number.isFinite(info.progress) ? Math.max(0, Math.min(100, info.progress)) : (info.status === 'done' ? 100 : 0);
+      if (Number.isFinite(info.total) && info.total > 0) {
+        totalBytes += info.total;
+        loadedBytes += Math.min(info.total, Number.isFinite(info.loaded) ? info.loaded : (info.status === 'done' ? info.total : 0));
+      } else {
+        percentSum += pct;
+        percentCount += 1;
+      }
+
+      let line = '[' + (info.status || 'loading') + '] ' + file;
+      if (Number.isFinite(info.total) && info.total > 0) {
+        line += ' — ' + formatBytes(info.loaded || 0) + ' / ' + formatBytes(info.total) + ' (' + pct.toFixed(1) + '%)';
+      } else if (Number.isFinite(info.progress)) {
+        line += ' — ' + pct.toFixed(1) + '%';
+      }
+      lines.push(line);
+    }
+
+    let overallPct = 0;
+    if (totalBytes > 0) {
+      overallPct = (loadedBytes / totalBytes) * 100;
+    } else if (percentCount > 0) {
+      overallPct = percentSum / percentCount;
+    }
+    overallPct = Math.max(0, Math.min(100, overallPct));
+
+    progressBarFill.style.width = overallPct.toFixed(1) + '%';
+    progressPercent.textContent = overallPct.toFixed(1) + '%';
+    progressLabel.textContent = statusHint || (totalBytes > 0
+      ? 'Downloaded ' + formatBytes(loadedBytes) + ' / ' + formatBytes(totalBytes)
+      : 'Loading model files...');
+    fileProgressList.textContent = lines.length > 0 ? lines.join('\n') : 'Waiting for download callbacks...';
+  }
+
+  try {
+    const runtimeOk = await importTransformersRuntime();
+    if (!runtimeOk) {
+      setStatus(modelStatusBox, 'FAIL: Cannot load model because Transformers.js runtime import failed.', 'bad');
+      return;
+    }
+
+    setStatus(modelStatusBox, 'Checking WebGPU availability before downloading model...', 'muted');
+    const { hasF16 } = await requireWebGpuAdapterForModel();
+    const chosenDtype = hasF16 ? 'q4f16' : 'q4';
+    activeDtype = chosenDtype;
+
+    setStatus(
+      modelStatusBox,
+      'Loading ' + MODEL_ID + ' on WebGPU (device: "webgpu", dtype: "' + chosenDtype + '")...',
+      'warn'
+    );
+    renderProgress('Starting download (' + chosenDtype + ')...');
+
+    const startTime = performance.now();
+
+    generator = await pipelineFn('text-generation', MODEL_ID, {
+      device: 'webgpu',
+      dtype: chosenDtype,
+      progress_callback: (info) => {
+        if (!info || typeof info !== 'object') return;
+        const fileKey = info.file || info.name || 'model';
+        const prev = fileStates.get(fileKey) || {};
+
+        if (info.status === 'initiate') {
+          fileStates.set(fileKey, { ...prev, status: 'initiate', progress: prev.progress || 0 });
+          renderProgress('Initiating ' + fileKey + '...');
+        } else if (info.status === 'download') {
+          fileStates.set(fileKey, { ...prev, status: 'download', progress: prev.progress || 0 });
+          renderProgress('Downloading ' + fileKey + '...');
+        } else if (info.status === 'progress') {
+          fileStates.set(fileKey, {
+            ...prev,
+            status: 'downloading',
+            progress: typeof info.progress === 'number' ? info.progress : prev.progress,
+            loaded: typeof info.loaded === 'number' ? info.loaded : prev.loaded,
+            total: typeof info.total === 'number' ? info.total : prev.total
+          });
+          renderProgress();
+        } else if (info.status === 'done') {
+          fileStates.set(fileKey, {
+            ...prev,
+            status: 'done',
+            progress: 100,
+            loaded: prev.total || prev.loaded,
+            total: prev.total
+          });
+          renderProgress('Loaded ' + fileKey);
+        } else if (info.status === 'ready') {
+          progressBarFill.style.width = '100%';
+          progressPercent.textContent = '100%';
+          progressLabel.textContent = 'WebGPU pipeline ready';
+        }
+      }
+    });
+
+    const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(1);
+    progressBarFill.style.width = '100%';
+    progressPercent.textContent = '100%';
+    progressLabel.textContent = 'Model ready on WebGPU (' + elapsedSec + 's)';
+
+    setStatus(
+      modelStatusBox,
+      'READY: Loaded ' + MODEL_ID + ' on WebGPU (dtype: "' + chosenDtype + '") in ' + elapsedSec + 's. Press "Run Hindi Test" to verify real inference.',
+      'good'
+    );
+    setStatus(inferenceStatusBox, 'Ready. Press "Run Hindi Test" to run WebGPU text generation.', 'muted');
+    loadModelBtn.textContent = 'Model Loaded';
+    runHindiBtn.disabled = false;
+  } catch (error) {
+    generator = null;
+    const msg = error && error.message ? error.message : String(error);
+    setStatus(modelStatusBox, 'FAIL: WebGPU model loading failed — ' + msg, 'bad');
+    setStatus(inferenceStatusBox, 'FAIL: Cannot run inference because model failed to load on WebGPU.', 'bad');
+    showError(error, 'Model Loading (device: "webgpu", dtype: "' + (activeDtype || 'unknown') + '")');
+    loadModelBtn.disabled = false;
+    runHindiBtn.disabled = true;
+  } finally {
+    isLoadingModel = false;
+    clearResultsBtn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Real Browser-Side WebGPU Hindi Inference Test
+// ---------------------------------------------------------------------------
+function extractAssistantOutput(result, fallbackPrompt) {
+  const first = Array.isArray(result) ? result[0] : result;
+  if (!first) return '';
+
+  const gen = first.generated_text;
+  if (Array.isArray(gen)) {
+    for (let i = gen.length - 1; i >= 0; i--) {
+      const msg = gen[i];
+      if (msg && msg.role === 'assistant' && typeof msg.content === 'string') {
+        return msg.content.trim();
+      }
+    }
+    const last = gen[gen.length - 1];
+    if (last && typeof last.content === 'string') {
+      return last.content.trim();
+    }
+    return '';
+  }
+
+  if (typeof gen === 'string') {
+    let text = gen;
+    if (fallbackPrompt && text.startsWith(fallbackPrompt)) {
+      text = text.slice(fallbackPrompt.length);
+    }
+    return text.trim();
+  }
+
+  return '';
+}
+
+async function runHindiTest() {
+  if (!generator || isRunningInference) return;
+
+  isRunningInference = true;
+  runHindiBtn.disabled = true;
+  clearResultsBtn.disabled = true;
+  clearError();
+
+  setStatus(
+    inferenceStatusBox,
+    'Running real WebGPU inference (max_new_tokens: ' + MAX_NEW_TOKENS + ')...',
+    'warn'
+  );
+  setStatus(generatedOutputBox, 'Generating Hindi output on WebGPU...', 'muted');
+
+  try {
+    const messages = [
+      { role: 'system', content: HINDI_INSTRUCTION },
+      { role: 'user', content: HINDI_TEST_PARAGRAPH }
+    ];
+
+    const hasChatTemplate = Boolean(generator.tokenizer && generator.tokenizer.chat_template);
+    const startTime = performance.now();
+
+    let rawResult;
+    let usedMode;
+    let plainPrompt = null;
+
+    if (hasChatTemplate) {
+      usedMode = 'messages chat template';
+      rawResult = await generator(messages, {
+        max_new_tokens: MAX_NEW_TOKENS,
+        do_sample: false
+      });
+    } else {
+      usedMode = 'plain prompt fallback (no chat_template found on tokenizer)';
+      plainPrompt = HINDI_INSTRUCTION + '\n\n' + HINDI_TEST_PARAGRAPH + '\n\n';
+      rawResult = await generator(plainPrompt, {
+        max_new_tokens: MAX_NEW_TOKENS,
+        do_sample: false,
+        return_full_text: false
+      });
+    }
+
+    const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(2);
+    const outputText = extractAssistantOutput(rawResult, plainPrompt);
+
+    if (!outputText) {
+      throw new Error('Inference completed without throwing, but generated output was empty.');
+    }
+
+    setStatus(generatedOutputBox, outputText, 'good', 'hindi-text');
+    setStatus(
+      inferenceStatusBox,
+      'PASS: WebGPU inference succeeded in ' + elapsedSec + 's using ' + usedMode + ' (dtype: ' + activeDtype + ', limit: ' + MAX_NEW_TOKENS + ' new tokens).',
+      'good'
+    );
+  } catch (error) {
+    const msg = error && error.message ? error.message : String(error);
+    setStatus(inferenceStatusBox, 'FAIL: WebGPU inference error — ' + msg, 'bad');
+    setStatus(generatedOutputBox, 'No valid output generated.', 'bad');
+    showError(error, 'WebGPU Inference (' + MODEL_ID + ')');
+  } finally {
+    isRunningInference = false;
+    runHindiBtn.disabled = !generator;
+    clearResultsBtn.disabled = false;
+  }
+}
+
+function clearResults() {
+  if (isLoadingModel || isRunningInference) return;
+
+  clearError();
+  setStatus(
+    generatedOutputBox,
+    generator
+      ? 'Cleared. Press "Run Hindi Test" to generate output again.'
+      : 'No output yet. Load the model and press "Run Hindi Test".',
+    'muted'
+  );
+  setStatus(
+    inferenceStatusBox,
+    generator
+      ? 'Ready. Press "Run Hindi Test" to run WebGPU text generation.'
+      : 'Waiting for model to load.',
+    'muted'
+  );
+
+  if (!generator) {
+    setStatus(
+      modelStatusBox,
+      'Idle. Press "Load AI Model" to download and initialize ' + MODEL_ID + ' on WebGPU.',
+      'muted'
+    );
+    progressWrap.classList.remove('visible');
+    progressBarFill.style.width = '0%';
+    progressPercent.textContent = '0%';
+    progressLabel.textContent = 'Preparing download...';
+    fileProgressList.textContent = '';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Existing WebGPU Hardware Diagnostic Checks (Preserved)
+// ---------------------------------------------------------------------------
 function readAdapterInfoSafely(adapter) {
   try {
     if (!adapter || !('info' in adapter) || !adapter.info || typeof adapter.info !== 'object') {
@@ -203,18 +878,9 @@ function readAdapterInfoSafely(adapter) {
   }
 }
 
-async function runTest() {
-  const runId = ++activeRunId;
-  const button = document.getElementById('test');
-  const secureBox = document.getElementById('secure');
-  const gpuBox = document.getElementById('gpu');
-  const adapterStepBox = document.getElementById('adapter-step');
-  const adapterInfoBox = document.getElementById('adapter-info');
-  const deviceCreateBox = document.getElementById('device-create');
-  const deviceDestroyBox = document.getElementById('device-destroy');
-  const resultBox = document.getElementById('result');
-
-  button.disabled = true;
+async function runDiagnosticTest() {
+  const runId = ++activeDiagRunId;
+  diagnosticBtn.disabled = true;
 
   setStatus(gpuBox, 'Checking navigator.gpu...', 'muted');
   setStatus(adapterStepBox, 'Waiting...', 'muted');
@@ -254,7 +920,7 @@ async function runTest() {
     setStatus(adapterStepBox, 'Requesting GPU adapter...', 'muted');
     try {
       adapter = await navigator.gpu.requestAdapter();
-      if (runId !== activeRunId) return;
+      if (runId !== activeDiagRunId) return;
 
       if (!adapter) {
         setStatus(adapterStepBox, 'FAIL: navigator.gpu.requestAdapter() returned null.', 'bad');
@@ -267,7 +933,7 @@ async function runTest() {
 
       setStatus(adapterStepBox, 'PASS: GPU adapter detected.', 'good');
     } catch (error) {
-      if (runId !== activeRunId) return;
+      if (runId !== activeDiagRunId) return;
       const msg = error && error.message ? error.message : String(error);
       setStatus(adapterStepBox, 'FAIL: ' + msg, 'bad');
       setStatus(adapterInfoBox, 'Adapter information unavailable (non-critical)', 'muted');
@@ -277,10 +943,10 @@ async function runTest() {
       return;
     }
 
-    // Optional: Safely inspect adapter.info without ever blocking device creation
+    // Optional: Safely inspect adapter.info without blocking device creation
     const adapterInfo = readAdapterInfoSafely(adapter);
     if (adapterInfo) {
-      setStatus(adapterInfoBox, JSON.stringify(adapterInfo, null, 2), '', true);
+      setStatus(adapterInfoBox, JSON.stringify(adapterInfo, null, 2), '', 'mono');
     } else {
       setStatus(adapterInfoBox, 'Adapter information unavailable (non-critical)', 'muted');
     }
@@ -289,7 +955,7 @@ async function runTest() {
     setStatus(deviceCreateBox, 'Requesting GPU device...', 'muted');
     try {
       device = await adapter.requestDevice();
-      if (runId !== activeRunId) {
+      if (runId !== activeDiagRunId) {
         if (device && typeof device.destroy === 'function') device.destroy();
         return;
       }
@@ -303,7 +969,7 @@ async function runTest() {
 
       setStatus(deviceCreateBox, 'PASS: WebGPU device created successfully.', 'good');
     } catch (error) {
-      if (runId !== activeRunId) return;
+      if (runId !== activeDiagRunId) return;
       const msg = error && error.message ? error.message : String(error);
       setStatus(deviceCreateBox, 'FAIL: ' + msg, 'bad');
       setStatus(deviceDestroyBox, 'FAIL: Skipped because device creation failed.', 'bad');
@@ -330,7 +996,7 @@ async function runTest() {
         lostPromise,
         new Promise(resolve => setTimeout(() => resolve({ resolved: false, timedOut: true }), 1500))
       ]);
-      if (runId !== activeRunId) return;
+      if (runId !== activeDiagRunId) return;
 
       if (lostOutcome.resolved) {
         const reason = lostOutcome.info && lostOutcome.info.reason;
@@ -350,12 +1016,11 @@ async function runTest() {
         destroyPassed = true;
       }
     } catch (error) {
-      if (runId !== activeRunId) return;
+      if (runId !== activeDiagRunId) return;
       const msg = error && error.message ? error.message : String(error);
       setStatus(deviceDestroyBox, 'FAIL: ' + msg, 'bad');
     }
 
-    // Final summary
     if (hasGpuApi && adapter && device && destroyPassed) {
       setStatus(
         resultBox,
@@ -370,16 +1035,21 @@ async function runTest() {
       );
     }
   } finally {
-    if (runId === activeRunId) {
-      button.disabled = false;
+    if (runId === activeDiagRunId) {
+      diagnosticBtn.disabled = false;
     }
   }
 }
 
-document.getElementById('test').addEventListener('click', runTest);
-runTest();
+// Event bindings
+loadModelBtn.addEventListener('click', loadModel);
+runHindiBtn.addEventListener('click', runHindiTest);
+clearResultsBtn.addEventListener('click', clearResults);
+diagnosticBtn.addEventListener('click', runDiagnosticTest);
+
+// Page load: run lightweight WebGPU diagnostic + import Transformers.js runtime ONLY (never auto-download model)
+runDiagnosticTest();
+importTransformersRuntime();
 </script>
 </body>
 </html>
-
-
