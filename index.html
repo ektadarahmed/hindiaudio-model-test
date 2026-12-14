@@ -159,10 +159,27 @@ button:disabled {
   background: #16a34a;
   color: #ffffff;
 }
+.btn-sanity {
+  background: #2563eb;
+  color: #ffffff;
+}
 .btn-secondary {
   background: #242e42;
   border-color: #3d4b66;
   color: #e5eaf5;
+}
+.sub-label {
+  display: block;
+  margin-top: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8f9bb3;
+}
+.raw-box {
+  max-height: 280px;
+  overflow-y: auto;
 }
 .progress-wrap {
   margin-top: 10px;
@@ -252,6 +269,7 @@ button:disabled {
   <div class="btn-group">
     <button id="load-model-btn" class="btn-primary" type="button">Load AI Model</button>
     <button id="run-hindi-btn" class="btn-run" type="button" disabled>Run Hindi Test</button>
+    <button id="run-sanity-btn" class="btn-sanity" type="button" disabled>Run Model Sanity Check</button>
     <button id="clear-results-btn" class="btn-secondary" type="button">Clear Results</button>
   </div>
 
@@ -317,6 +335,47 @@ button:disabled {
       <span class="tag">Diagnostics</span>
     </div>
     <div id="error-details" class="status muted mono">None.</div>
+  </section>
+
+  <hr class="section-divider">
+
+  <h2>Model Sanity Check</h2>
+  <span class="subtitle">Reuses the loaded WebGPU pipeline sequentially for English &amp; Hindi checks (max_new_tokens: 40, do_sample: false, messages chat template).</span>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Sanity Check Status</b>
+      <span class="tag">Sequential</span>
+    </div>
+    <div id="sanity-status" class="status muted">Waiting for model to load.</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>TEST 1 &mdash; English</b>
+      <span class="tag" id="sanity-en-time">Idle</span>
+    </div>
+    <div id="sanity-en-status" class="status muted">Not run yet.</div>
+    <span class="sub-label">Final Decoded Text</span>
+    <div id="sanity-en-decoded" class="status muted">No output yet.</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>TEST 2 &mdash; Hindi</b>
+      <span class="tag" id="sanity-hi-time">Idle</span>
+    </div>
+    <div id="sanity-hi-status" class="status muted">Not run yet.</div>
+    <span class="sub-label">Final Decoded Text</span>
+    <div id="sanity-hi-decoded" class="status muted">No output yet.</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Raw Generation Result</b>
+      <span class="tag">Diagnostic</span>
+    </div>
+    <div id="sanity-raw-output" class="status muted mono raw-box">No raw generation output yet.</div>
   </section>
 
   <hr class="section-divider">
@@ -396,9 +455,28 @@ const HINDI_INSTRUCTION =
 const HINDI_TEST_PARAGRAPH =
   'बारिश कब की थम चुकी थी, लेकिन मैंने अपनी प्लास्टिक की बरसाती उतारने का उपक्रम नहीं किया था।';
 
+const SANITY_MAX_NEW_TOKENS = 40;
+const SANITY_TESTS = [
+  {
+    key: 'test1_english',
+    label: 'TEST 1 — English',
+    system: 'You are a helpful assistant. Follow instructions exactly.',
+    user: 'Reply with exactly these three words: Hello World Test',
+    isHindi: false
+  },
+  {
+    key: 'test2_hindi',
+    label: 'TEST 2 — Hindi',
+    system: 'आप हिंदी में उत्तर देने वाले सहायक हैं।',
+    user: 'केवल यह वाक्य लिखें: नमस्ते, भारत एक सुंदर देश है।',
+    isHindi: true
+  }
+];
+
 // DOM Elements — Model Test
 const loadModelBtn = document.getElementById('load-model-btn');
 const runHindiBtn = document.getElementById('run-hindi-btn');
+const runSanityBtn = document.getElementById('run-sanity-btn');
 const clearResultsBtn = document.getElementById('clear-results-btn');
 const runtimeStatusBox = document.getElementById('runtime-status');
 const modelStatusBox = document.getElementById('model-status');
@@ -412,6 +490,16 @@ const generatedOutputBox = document.getElementById('generated-output');
 const errorDetailsBox = document.getElementById('error-details');
 const instructionPreview = document.getElementById('instruction-preview');
 const paragraphPreview = document.getElementById('paragraph-preview');
+
+// DOM Elements — Model Sanity Check
+const sanityStatusBox = document.getElementById('sanity-status');
+const sanityEnTimeTag = document.getElementById('sanity-en-time');
+const sanityEnStatusBox = document.getElementById('sanity-en-status');
+const sanityEnDecodedBox = document.getElementById('sanity-en-decoded');
+const sanityHiTimeTag = document.getElementById('sanity-hi-time');
+const sanityHiStatusBox = document.getElementById('sanity-hi-status');
+const sanityHiDecodedBox = document.getElementById('sanity-hi-decoded');
+const sanityRawOutputBox = document.getElementById('sanity-raw-output');
 
 // DOM Elements — WebGPU Diagnostic
 const diagnosticBtn = document.getElementById('test');
@@ -485,6 +573,18 @@ function clearError() {
   setStatus(errorDetailsBox, 'None.', 'muted', 'mono');
 }
 
+function safeStringify(value) {
+  try {
+    return JSON.stringify(
+      value,
+      (_key, val) => (typeof val === 'bigint' ? val.toString() : val),
+      2
+    );
+  } catch (err) {
+    return '[Unserializable raw output: ' + (err && err.message ? err.message : String(err)) + ']';
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 1. Transformers.js Runtime Import (pinned v3.8.1 via importmap, no model load)
 // ---------------------------------------------------------------------------
@@ -555,6 +655,7 @@ async function loadModel() {
   isLoadingModel = true;
   loadModelBtn.disabled = true;
   runHindiBtn.disabled = true;
+  runSanityBtn.disabled = true;
   clearResultsBtn.disabled = true;
   clearError();
 
@@ -672,20 +773,24 @@ async function loadModel() {
 
     setStatus(
       modelStatusBox,
-      'READY: Loaded ' + MODEL_ID + ' on WebGPU (dtype: "' + chosenDtype + '") in ' + elapsedSec + 's. Press "Run Hindi Test" to verify real inference.',
+      'READY: Loaded ' + MODEL_ID + ' on WebGPU (dtype: "' + chosenDtype + '") in ' + elapsedSec + 's. Press "Run Hindi Test" or "Run Model Sanity Check".',
       'good'
     );
     setStatus(inferenceStatusBox, 'Ready. Press "Run Hindi Test" to run WebGPU text generation.', 'muted');
+    setStatus(sanityStatusBox, 'Ready. Press "Run Model Sanity Check" to run sequential English & Hindi tests on the loaded pipeline.', 'muted');
     loadModelBtn.textContent = 'Model Loaded';
     runHindiBtn.disabled = false;
+    runSanityBtn.disabled = false;
   } catch (error) {
     generator = null;
     const msg = error && error.message ? error.message : String(error);
     setStatus(modelStatusBox, 'FAIL: WebGPU model loading failed — ' + msg, 'bad');
     setStatus(inferenceStatusBox, 'FAIL: Cannot run inference because model failed to load on WebGPU.', 'bad');
+    setStatus(sanityStatusBox, 'FAIL: Cannot run sanity check because model failed to load on WebGPU.', 'bad');
     showError(error, 'Model Loading (device: "webgpu", dtype: "' + (activeDtype || 'unknown') + '")');
     loadModelBtn.disabled = false;
     runHindiBtn.disabled = true;
+    runSanityBtn.disabled = true;
   } finally {
     isLoadingModel = false;
     clearResultsBtn.disabled = false;
@@ -707,10 +812,6 @@ function extractAssistantOutput(result, fallbackPrompt) {
         return msg.content.trim();
       }
     }
-    const last = gen[gen.length - 1];
-    if (last && typeof last.content === 'string') {
-      return last.content.trim();
-    }
     return '';
   }
 
@@ -726,10 +827,11 @@ function extractAssistantOutput(result, fallbackPrompt) {
 }
 
 async function runHindiTest() {
-  if (!generator || isRunningInference) return;
+  if (!generator || isRunningInference || isLoadingModel) return;
 
   isRunningInference = true;
   runHindiBtn.disabled = true;
+  runSanityBtn.disabled = true;
   clearResultsBtn.disabled = true;
   clearError();
 
@@ -790,6 +892,149 @@ async function runHindiTest() {
   } finally {
     isRunningInference = false;
     runHindiBtn.disabled = !generator;
+    runSanityBtn.disabled = !generator;
+    clearResultsBtn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Model Sanity Check (Sequential English + Hindi, reuses loaded pipeline)
+// ---------------------------------------------------------------------------
+async function runSanityCheck() {
+  if (!generator || isRunningInference || isLoadingModel) return;
+
+  isRunningInference = true;
+  runHindiBtn.disabled = true;
+  runSanityBtn.disabled = true;
+  clearResultsBtn.disabled = true;
+  clearError();
+
+  const testUiMap = {
+    test1_english: {
+      timeTag: sanityEnTimeTag,
+      statusBox: sanityEnStatusBox,
+      decodedBox: sanityEnDecodedBox
+    },
+    test2_hindi: {
+      timeTag: sanityHiTimeTag,
+      statusBox: sanityHiStatusBox,
+      decodedBox: sanityHiDecodedBox
+    }
+  };
+
+  setStatus(
+    sanityStatusBox,
+    'Running sequential sanity check on loaded WebGPU pipeline (max_new_tokens: ' + SANITY_MAX_NEW_TOKENS + ', do_sample: false)...',
+    'warn'
+  );
+  sanityEnTimeTag.textContent = 'Pending';
+  sanityHiTimeTag.textContent = 'Pending';
+  setStatus(sanityEnStatusBox, 'Queued...', 'muted');
+  setStatus(sanityEnDecodedBox, 'Waiting...', 'muted');
+  setStatus(sanityHiStatusBox, 'Queued (runs after TEST 1)...', 'muted');
+  setStatus(sanityHiDecodedBox, 'Waiting...', 'muted');
+  setStatus(sanityRawOutputBox, 'Running sanity tests...', 'muted', 'mono raw-box');
+
+  const rawDiagnosticBundle = {
+    model: MODEL_ID,
+    dtype: activeDtype,
+    settings: {
+      max_new_tokens: SANITY_MAX_NEW_TOKENS,
+      do_sample: false,
+      messages_chat_template: true
+    },
+    results: {}
+  };
+
+  let passedCount = 0;
+  const errorEntries = [];
+  const totalStart = performance.now();
+
+  try {
+    for (const test of SANITY_TESTS) {
+      const ui = testUiMap[test.key];
+      const messages = [
+        { role: 'system', content: test.system },
+        { role: 'user', content: test.user }
+      ];
+
+      setStatus(sanityStatusBox, 'Running ' + test.label + '...', 'warn');
+      ui.timeTag.textContent = 'Running...';
+      setStatus(ui.statusBox, 'Generating via messages chat template...', 'warn');
+      setStatus(ui.decodedBox, 'Generating...', 'muted');
+
+      const stepStart = performance.now();
+
+      try {
+        const rawResult = await generator(messages, {
+          max_new_tokens: SANITY_MAX_NEW_TOKENS,
+          do_sample: false
+        });
+
+        const stepSec = ((performance.now() - stepStart) / 1000).toFixed(2);
+        const decodedText = extractAssistantOutput(rawResult, null);
+
+        rawDiagnosticBundle.results[test.key] = {
+          elapsed_seconds: Number(stepSec),
+          decoded_assistant_text: decodedText,
+          raw_result: rawResult
+        };
+
+        if (!decodedText) {
+          throw new Error('Model returned empty assistant output.');
+        }
+
+        passedCount += 1;
+        ui.timeTag.textContent = stepSec + 's';
+        setStatus(ui.statusBox, 'PASS: Generated assistant output in ' + stepSec + 's.', 'good');
+        setStatus(ui.decodedBox, decodedText, 'good', test.isHindi ? 'hindi-text' : '');
+      } catch (error) {
+        const stepSec = ((performance.now() - stepStart) / 1000).toFixed(2);
+        const msg = error && error.message ? error.message : String(error);
+
+        ui.timeTag.textContent = stepSec + 's';
+        setStatus(ui.statusBox, 'FAIL (' + stepSec + 's): ' + msg, 'bad');
+        setStatus(ui.decodedBox, 'No valid output generated.', 'bad');
+
+        if (!rawDiagnosticBundle.results[test.key]) {
+          rawDiagnosticBundle.results[test.key] = {
+            elapsed_seconds: Number(stepSec),
+            error: msg,
+            raw_result: null
+          };
+        } else {
+          rawDiagnosticBundle.results[test.key].error = msg;
+        }
+
+        errorEntries.push(formatErrorDetails(error, 'Sanity Check — ' + test.label));
+      }
+
+      setStatus(sanityRawOutputBox, safeStringify(rawDiagnosticBundle), '', 'mono raw-box');
+    }
+
+    const totalSec = ((performance.now() - totalStart) / 1000).toFixed(2);
+
+    if (errorEntries.length > 0) {
+      setStatus(errorDetailsBox, errorEntries.join('\n\n---\n\n'), 'bad', 'mono');
+    }
+
+    if (passedCount === SANITY_TESTS.length) {
+      setStatus(
+        sanityStatusBox,
+        'PASS: Both sanity tests generated output sequentially in ' + totalSec + 's (reused loaded WebGPU pipeline).',
+        'good'
+      );
+    } else {
+      setStatus(
+        sanityStatusBox,
+        'FAIL: ' + passedCount + ' of ' + SANITY_TESTS.length + ' sanity tests generated output (' + totalSec + 's). Check test errors and raw output below.',
+        'bad'
+      );
+    }
+  } finally {
+    isRunningInference = false;
+    runHindiBtn.disabled = !generator;
+    runSanityBtn.disabled = !generator;
     clearResultsBtn.disabled = false;
   }
 }
@@ -812,6 +1057,20 @@ function clearResults() {
       : 'Waiting for model to load.',
     'muted'
   );
+  setStatus(
+    sanityStatusBox,
+    generator
+      ? 'Ready. Press "Run Model Sanity Check" to run sequential English & Hindi tests on the loaded pipeline.'
+      : 'Waiting for model to load.',
+    'muted'
+  );
+  sanityEnTimeTag.textContent = 'Idle';
+  sanityHiTimeTag.textContent = 'Idle';
+  setStatus(sanityEnStatusBox, 'Not run yet.', 'muted');
+  setStatus(sanityEnDecodedBox, 'No output yet.', 'muted');
+  setStatus(sanityHiStatusBox, 'Not run yet.', 'muted');
+  setStatus(sanityHiDecodedBox, 'No output yet.', 'muted');
+  setStatus(sanityRawOutputBox, 'No raw generation output yet.', 'muted', 'mono raw-box');
 
   if (!generator) {
     setStatus(
@@ -1044,6 +1303,7 @@ async function runDiagnosticTest() {
 // Event bindings
 loadModelBtn.addEventListener('click', loadModel);
 runHindiBtn.addEventListener('click', runHindiTest);
+runSanityBtn.addEventListener('click', runSanityCheck);
 clearResultsBtn.addEventListener('click', clearResults);
 diagnosticBtn.addEventListener('click', runDiagnosticTest);
 
