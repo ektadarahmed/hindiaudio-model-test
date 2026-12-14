@@ -1,1 +1,134 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10131c">
+<title>HindiAudio WebGPU Test</title>
+<style>
+body {
+  margin: 0;
+  padding: 22px;
+  background: #10131c;
+  color: #f1f3f9;
+  font-family: system-ui, sans-serif;
+}
+main { max-width: 600px; margin: auto; }
+.card {
+  background: #1b2231;
+  border: 1px solid #354057;
+  border-radius: 14px;
+  padding: 18px;
+  margin-top: 16px;
+}
+h2 { font-size: 21px; }
+.status {
+  padding: 13px;
+  background: #111827;
+  border-radius: 9px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.good { color: #4ade80; }
+.bad { color: #fb7185; }
+button {
+  width: 100%;
+  padding: 13px;
+  margin-top: 14px;
+  border: 0;
+  border-radius: 9px;
+  background: #7868ed;
+  color: white;
+  font-size: 15px;
+}
+small { color: #aab2c4; line-height: 1.7; }
+</style>
+</head>
+<body>
+<main>
+  <h2>HindiAudio WebGPU Diagnostic</h2>
+  <small>Natural Narration Engine · Device compatibility test</small>
+
+  <section class="card">
+    <b>Browser security</b>
+    <div id="secure" class="status">Checking...</div>
+  </section>
+
+  <section class="card">
+    <b>WebGPU availability</b>
+    <div id="gpu" class="status">Checking...</div>
+    <button id="test">Run GPU Test Again</button>
+  </section>
+
+  <section class="card">
+    <b>GPU Adapter Information</b>
+    <div id="adapter" class="status">Waiting...</div>
+  </section>
+
+  <section class="card">
+    <b>Diagnostic result</b>
+    <div id="result" class="status">Test not completed.</div>
+  </section>
+</main>
+
+<script>
+async function runTest() {
+  const secure = window.isSecureContext;
+  document.getElementById('secure').textContent =
+    secure ? 'HTTPS / Secure Context: YES' :
+    'Secure Context: NO';
+
+  const gpuBox = document.getElementById('gpu');
+  const adapterBox = document.getElementById('adapter');
+  const resultBox = document.getElementById('result');
+
+  if (!navigator.gpu) {
+    gpuBox.textContent = 'WebGPU API unavailable.';
+    adapterBox.textContent = 'No adapter.';
+    resultBox.textContent = 'WebGPU not accessible to this page.';
+    resultBox.className = 'status bad';
+    return;
+  }
+
+  try {
+    gpuBox.textContent = 'WebGPU API available. Requesting adapter...';
+
+    const adapter = await navigator.gpu.requestAdapter();
+
+    if (!adapter) throw new Error('No GPU adapter returned.');
+
+    const info = await adapter.requestAdapterInfo().catch(() => null);
+
+    gpuBox.textContent = 'WebGPU adapter successfully detected.';
+    gpuBox.className = 'status good';
+
+    adapterBox.textContent = info
+      ? JSON.stringify(info, null, 2)
+      : 'Adapter detected. Detailed information unavailable.';
+
+    const device = await adapter.requestDevice();
+    device.lost.then(info => {
+      resultBox.textContent = 'GPU device lost: ' + info.message;
+      resultBox.className = 'status bad';
+    });
+
+    resultBox.textContent =
+      'SUCCESS: WebGPU device created successfully.';
+    resultBox.className = 'status good';
+
+    device.destroy();
+
+  } catch (error) {
+    adapterBox.textContent = error.message;
+    resultBox.textContent = 'FAILED: ' + error.message;
+    resultBox.className = 'status bad';
+  }
+}
+
+document.getElementById('test').addEventListener('click', runTest);
+runTest();
+</script>
+</body>
+</html>
+
