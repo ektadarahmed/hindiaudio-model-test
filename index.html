@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,31 +6,62 @@
 <meta name="theme-color" content="#10131c">
 <title>HindiAudio WebGPU Test</title>
 <style>
+* { box-sizing: border-box; }
 body {
   margin: 0;
-  padding: 22px;
+  padding: 20px;
   background: #10131c;
   color: #f1f3f9;
-  font-family: system-ui, sans-serif;
+  font-family: system-ui, -apple-system, sans-serif;
 }
 main { max-width: 600px; margin: auto; }
 .card {
   background: #1b2231;
   border: 1px solid #354057;
   border-radius: 14px;
-  padding: 18px;
-  margin-top: 16px;
+  padding: 16px 18px;
+  margin-top: 14px;
 }
-h2 { font-size: 21px; }
+h2 { font-size: 21px; margin: 0 0 4px; }
+.step-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.tag {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9aa5be;
+}
 .status {
-  padding: 13px;
+  padding: 12px 13px;
   background: #111827;
+  border: 1px solid #253047;
   border-radius: 9px;
   margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
-.good { color: #4ade80; }
-.bad { color: #fb7185; }
+.good {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.35);
+}
+.bad {
+  color: #fb7185;
+  border-color: rgba(251, 113, 133, 0.35);
+}
+.muted {
+  color: #aab2c4;
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
 button {
   width: 100%;
   padding: 13px;
@@ -41,88 +71,308 @@ button {
   background: #7868ed;
   color: white;
   font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-small { color: #aab2c4; line-height: 1.7; }
+button:active { opacity: 0.9; }
+button:disabled { opacity: 0.6; cursor: wait; }
+small { color: #aab2c4; line-height: 1.6; display: block; }
 </style>
 </head>
 <body>
 <main>
   <h2>HindiAudio WebGPU Diagnostic</h2>
-  <small>Natural Narration Engine · Device compatibility test</small>
+  <small>Natural Narration Engine &middot; Device compatibility test</small>
+
+  <button id="test" type="button">Run GPU Test Again</button>
 
   <section class="card">
-    <b>Browser security</b>
-    <div id="secure" class="status">Checking...</div>
+    <div class="step-title">
+      <b>Browser security</b>
+      <span class="tag">Context</span>
+    </div>
+    <div id="secure" class="status muted">Checking...</div>
   </section>
 
   <section class="card">
-    <b>WebGPU availability</b>
-    <div id="gpu" class="status">Checking...</div>
-    <button id="test">Run GPU Test Again</button>
+    <div class="step-title">
+      <b>1. WebGPU API (navigator.gpu)</b>
+      <span class="tag">Required</span>
+    </div>
+    <div id="gpu" class="status muted">Checking...</div>
   </section>
 
   <section class="card">
-    <b>GPU Adapter Information</b>
-    <div id="adapter" class="status">Waiting...</div>
+    <div class="step-title">
+      <b>2. GPU Adapter Detection</b>
+      <span class="tag">Required</span>
+    </div>
+    <div id="adapter-step" class="status muted">Waiting...</div>
   </section>
 
   <section class="card">
-    <b>Diagnostic result</b>
-    <div id="result" class="status">Test not completed.</div>
+    <div class="step-title">
+      <b>GPU Adapter Information</b>
+      <span class="tag">Optional</span>
+    </div>
+    <div id="adapter-info" class="status muted">Waiting...</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>3. GPU Device Creation</b>
+      <span class="tag">Required</span>
+    </div>
+    <div id="device-create" class="status muted">Waiting...</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>4. GPU Device Destruction</b>
+      <span class="tag">Required</span>
+    </div>
+    <div id="device-destroy" class="status muted">Waiting...</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Diagnostic Result</b>
+      <span class="tag">Summary</span>
+    </div>
+    <div id="result" class="status muted">Running checks...</div>
   </section>
 </main>
 
 <script>
-async function runTest() {
-  const secure = window.isSecureContext;
-  document.getElementById('secure').textContent =
-    secure ? 'HTTPS / Secure Context: YES' :
-    'Secure Context: NO';
+let activeRunId = 0;
 
+function setStatus(element, text, state, isMono) {
+  element.textContent = text;
+  const classes = ['status'];
+  if (state) classes.push(state);
+  if (isMono) classes.push('mono');
+  element.className = classes.join(' ');
+}
+
+function readAdapterInfoSafely(adapter) {
+  try {
+    if (!adapter || !('info' in adapter) || !adapter.info || typeof adapter.info !== 'object') {
+      return null;
+    }
+
+    const info = adapter.info;
+    const knownKeys = [
+      'vendor',
+      'architecture',
+      'device',
+      'description',
+      'subgroupMinSize',
+      'subgroupMaxSize',
+      'isFallbackAdapter'
+    ];
+    const output = {};
+
+    for (const key of knownKeys) {
+      try {
+        const value = info[key];
+        if (value !== undefined && value !== null && value !== '') {
+          output[key] = value;
+        }
+      } catch (_) {
+        // Ignore individual property access issues
+      }
+    }
+
+    try {
+      for (const key of Object.keys(info)) {
+        if (!(key in output)) {
+          const value = info[key];
+          if (value !== undefined && value !== null && value !== '') {
+            output[key] = value;
+          }
+        }
+      }
+    } catch (_) {
+      // Ignore enumeration issues
+    }
+
+    return Object.keys(output).length > 0 ? output : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function runTest() {
+  const runId = ++activeRunId;
+  const button = document.getElementById('test');
+  const secureBox = document.getElementById('secure');
   const gpuBox = document.getElementById('gpu');
-  const adapterBox = document.getElementById('adapter');
+  const adapterStepBox = document.getElementById('adapter-step');
+  const adapterInfoBox = document.getElementById('adapter-info');
+  const deviceCreateBox = document.getElementById('device-create');
+  const deviceDestroyBox = document.getElementById('device-destroy');
   const resultBox = document.getElementById('result');
 
-  if (!navigator.gpu) {
-    gpuBox.textContent = 'WebGPU API unavailable.';
-    adapterBox.textContent = 'No adapter.';
-    resultBox.textContent = 'WebGPU not accessible to this page.';
-    resultBox.className = 'status bad';
-    return;
+  button.disabled = true;
+
+  setStatus(gpuBox, 'Checking navigator.gpu...', 'muted');
+  setStatus(adapterStepBox, 'Waiting...', 'muted');
+  setStatus(adapterInfoBox, 'Waiting...', 'muted');
+  setStatus(deviceCreateBox, 'Waiting...', 'muted');
+  setStatus(deviceDestroyBox, 'Waiting...', 'muted');
+  setStatus(resultBox, 'Running diagnostic...', 'muted');
+
+  const isSecure = Boolean(window.isSecureContext);
+  if (isSecure) {
+    setStatus(secureBox, 'PASS: HTTPS / Secure Context is active.', 'good');
+  } else {
+    setStatus(secureBox, 'FAIL: Not a Secure Context (WebGPU requires HTTPS or localhost).', 'bad');
   }
 
+  let hasGpuApi = false;
+  let adapter = null;
+  let device = null;
+  let destroyPassed = false;
+
   try {
-    gpuBox.textContent = 'WebGPU API available. Requesting adapter...';
+    // Step 1: Verify navigator.gpu
+    if ('gpu' in navigator && navigator.gpu && typeof navigator.gpu.requestAdapter === 'function') {
+      hasGpuApi = true;
+      setStatus(gpuBox, 'PASS: navigator.gpu is available.', 'good');
+    } else {
+      setStatus(gpuBox, 'FAIL: navigator.gpu is unavailable in this browser.', 'bad');
+      setStatus(adapterStepBox, 'FAIL: Skipped because navigator.gpu is unavailable.', 'bad');
+      setStatus(adapterInfoBox, 'Adapter information unavailable (non-critical)', 'muted');
+      setStatus(deviceCreateBox, 'FAIL: Skipped because no GPU adapter was detected.', 'bad');
+      setStatus(deviceDestroyBox, 'FAIL: Skipped because no GPU device was created.', 'bad');
+      setStatus(resultBox, 'FAIL: WebGPU API is not accessible on this page.', 'bad');
+      return;
+    }
 
-    const adapter = await navigator.gpu.requestAdapter();
+    // Step 2: Verify adapter detection
+    setStatus(adapterStepBox, 'Requesting GPU adapter...', 'muted');
+    try {
+      adapter = await navigator.gpu.requestAdapter();
+      if (runId !== activeRunId) return;
 
-    if (!adapter) throw new Error('No GPU adapter returned.');
+      if (!adapter) {
+        setStatus(adapterStepBox, 'FAIL: navigator.gpu.requestAdapter() returned null.', 'bad');
+        setStatus(adapterInfoBox, 'Adapter information unavailable (non-critical)', 'muted');
+        setStatus(deviceCreateBox, 'FAIL: Skipped because no GPU adapter was detected.', 'bad');
+        setStatus(deviceDestroyBox, 'FAIL: Skipped because no GPU device was created.', 'bad');
+        setStatus(resultBox, 'FAIL: No compatible WebGPU adapter detected.', 'bad');
+        return;
+      }
 
-    const info = await adapter.requestAdapterInfo().catch(() => null);
+      setStatus(adapterStepBox, 'PASS: GPU adapter detected.', 'good');
+    } catch (error) {
+      if (runId !== activeRunId) return;
+      const msg = error && error.message ? error.message : String(error);
+      setStatus(adapterStepBox, 'FAIL: ' + msg, 'bad');
+      setStatus(adapterInfoBox, 'Adapter information unavailable (non-critical)', 'muted');
+      setStatus(deviceCreateBox, 'FAIL: Skipped because adapter detection failed.', 'bad');
+      setStatus(deviceDestroyBox, 'FAIL: Skipped because no GPU device was created.', 'bad');
+      setStatus(resultBox, 'FAIL: Adapter detection failed (' + msg + ').', 'bad');
+      return;
+    }
 
-    gpuBox.textContent = 'WebGPU adapter successfully detected.';
-    gpuBox.className = 'status good';
+    // Optional: Safely inspect adapter.info without ever blocking device creation
+    const adapterInfo = readAdapterInfoSafely(adapter);
+    if (adapterInfo) {
+      setStatus(adapterInfoBox, JSON.stringify(adapterInfo, null, 2), '', true);
+    } else {
+      setStatus(adapterInfoBox, 'Adapter information unavailable (non-critical)', 'muted');
+    }
 
-    adapterBox.textContent = info
-      ? JSON.stringify(info, null, 2)
-      : 'Adapter detected. Detailed information unavailable.';
+    // Step 3: Verify device creation
+    setStatus(deviceCreateBox, 'Requesting GPU device...', 'muted');
+    try {
+      device = await adapter.requestDevice();
+      if (runId !== activeRunId) {
+        if (device && typeof device.destroy === 'function') device.destroy();
+        return;
+      }
 
-    const device = await adapter.requestDevice();
-    device.lost.then(info => {
-      resultBox.textContent = 'GPU device lost: ' + info.message;
-      resultBox.className = 'status bad';
-    });
+      if (!device) {
+        setStatus(deviceCreateBox, 'FAIL: adapter.requestDevice() did not return a device.', 'bad');
+        setStatus(deviceDestroyBox, 'FAIL: Skipped because no GPU device was created.', 'bad');
+        setStatus(resultBox, 'FAIL: WebGPU device creation failed.', 'bad');
+        return;
+      }
 
-    resultBox.textContent =
-      'SUCCESS: WebGPU device created successfully.';
-    resultBox.className = 'status good';
+      setStatus(deviceCreateBox, 'PASS: WebGPU device created successfully.', 'good');
+    } catch (error) {
+      if (runId !== activeRunId) return;
+      const msg = error && error.message ? error.message : String(error);
+      setStatus(deviceCreateBox, 'FAIL: ' + msg, 'bad');
+      setStatus(deviceDestroyBox, 'FAIL: Skipped because device creation failed.', 'bad');
+      setStatus(resultBox, 'FAIL: WebGPU device creation failed (' + msg + ').', 'bad');
+      return;
+    }
 
-    device.destroy();
+    // Step 4: Verify device destruction independently
+    setStatus(deviceDestroyBox, 'Destroying GPU device...', 'muted');
+    try {
+      if (typeof device.destroy !== 'function') {
+        throw new Error('device.destroy() is not a function.');
+      }
 
-  } catch (error) {
-    adapterBox.textContent = error.message;
-    resultBox.textContent = 'FAILED: ' + error.message;
-    resultBox.className = 'status bad';
+      const lostPromise = device.lost && typeof device.lost.then === 'function'
+        ? device.lost
+            .then(info => ({ resolved: true, info }))
+            .catch(err => ({ resolved: false, error: err }))
+        : Promise.resolve({ resolved: false });
+
+      device.destroy();
+
+      const lostOutcome = await Promise.race([
+        lostPromise,
+        new Promise(resolve => setTimeout(() => resolve({ resolved: false, timedOut: true }), 1500))
+      ]);
+      if (runId !== activeRunId) return;
+
+      if (lostOutcome.resolved) {
+        const reason = lostOutcome.info && lostOutcome.info.reason;
+        if (reason && reason !== 'destroyed') {
+          const msg = (lostOutcome.info && lostOutcome.info.message) || 'unexpected device loss';
+          setStatus(deviceDestroyBox, 'FAIL: Device lost unexpectedly (' + reason + ': ' + msg + ').', 'bad');
+        } else {
+          setStatus(
+            deviceDestroyBox,
+            'PASS: GPU device destroyed cleanly' + (reason ? ' (reason: ' + reason + ').' : '.'),
+            'good'
+          );
+          destroyPassed = true;
+        }
+      } else {
+        setStatus(deviceDestroyBox, 'PASS: device.destroy() completed without error.', 'good');
+        destroyPassed = true;
+      }
+    } catch (error) {
+      if (runId !== activeRunId) return;
+      const msg = error && error.message ? error.message : String(error);
+      setStatus(deviceDestroyBox, 'FAIL: ' + msg, 'bad');
+    }
+
+    // Final summary
+    if (hasGpuApi && adapter && device && destroyPassed) {
+      setStatus(
+        resultBox,
+        'PASS: All WebGPU checks passed (API, adapter detection, device creation, and device destruction).',
+        'good'
+      );
+    } else {
+      setStatus(
+        resultBox,
+        'FAIL: WebGPU device was created, but device destruction check failed.',
+        'bad'
+      );
+    }
+  } finally {
+    if (runId === activeRunId) {
+      button.disabled = false;
+    }
   }
 }
 
@@ -131,4 +381,5 @@ runTest();
 </script>
 </body>
 </html>
+
 
