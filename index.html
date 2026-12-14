@@ -260,11 +260,11 @@ button:disabled {
   <header>
     <h1>HindiAudio WebGPU Model Test</h1>
     <span class="subtitle">Natural Narration Engine &middot; Browser-side Transformers.js v3 WebGPU inference test</span>
-    <span class="model-pill">onnx-community/Qwen2.5-0.5B-Instruct</span>
+    <span class="model-pill">onnx-community/Qwen2.5-0.5B-Instruct &middot; device: webgpu &middot; dtype: q4</span>
   </header>
 
   <h2>Transformers.js WebGPU Inference Test</h2>
-  <span class="subtitle">Runs strictly in-browser on WebGPU (no API keys, no CPU fallback, manual model load only).</span>
+  <span class="subtitle">Runs strictly in-browser on WebGPU with dtype: "q4" (no API keys, no q4f16, no CPU fallback, manual model load only).</span>
 
   <div class="btn-group">
     <button id="load-model-btn" class="btn-primary" type="button">Load AI Model</button>
@@ -284,9 +284,9 @@ button:disabled {
   <section class="card">
     <div class="step-title">
       <b>Model Loading Status</b>
-      <span class="tag">WebGPU Only</span>
+      <span class="tag" id="model-dtype-tag">WebGPU &middot; dtype: q4</span>
     </div>
-    <div id="model-status" class="status muted">Idle. Press "Load AI Model" to download and initialize onnx-community/Qwen2.5-0.5B-Instruct on WebGPU.</div>
+    <div id="model-status" class="status muted">Idle. Press "Load AI Model" to download and initialize onnx-community/Qwen2.5-0.5B-Instruct on WebGPU (dtype: "q4").</div>
     <div id="progress-wrap" class="progress-wrap">
       <div class="progress-bar-bg">
         <div id="progress-bar-fill" class="progress-bar-fill"></div>
@@ -446,6 +446,7 @@ button:disabled {
 
 <script type="module">
 const MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+const MODEL_DTYPE = 'q4';
 const TRANSFORMERS_VERSION = '3.8.1';
 const MAX_NEW_TOKENS = 100;
 
@@ -479,6 +480,7 @@ const runHindiBtn = document.getElementById('run-hindi-btn');
 const runSanityBtn = document.getElementById('run-sanity-btn');
 const clearResultsBtn = document.getElementById('clear-results-btn');
 const runtimeStatusBox = document.getElementById('runtime-status');
+const modelDtypeTag = document.getElementById('model-dtype-tag');
 const modelStatusBox = document.getElementById('model-status');
 const progressWrap = document.getElementById('progress-wrap');
 const progressBarFill = document.getElementById('progress-bar-fill');
@@ -518,7 +520,8 @@ paragraphPreview.textContent = HINDI_TEST_PARAGRAPH;
 let pipelineFn = null;
 let transformersEnv = null;
 let generator = null;
-let activeDtype = null;
+let activeDtype = MODEL_DTYPE;
+let loadedOnnxFiles = [];
 let isLoadingModel = false;
 let isRunningInference = false;
 let activeDiagRunId = 0;
@@ -624,7 +627,7 @@ async function importTransformersRuntime() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Manual Model Loading (WebGPU only, no silent CPU fallback)
+// 2. Manual Model Loading (WebGPU + dtype: "q4" only, no q4f16 / CPU fallback)
 // ---------------------------------------------------------------------------
 async function requireWebGpuAdapterForModel() {
   if (!window.isSecureContext) {
@@ -639,18 +642,25 @@ async function requireWebGpuAdapterForModel() {
     throw new Error('navigator.gpu.requestAdapter() returned null. No WebGPU adapter available; refusing CPU fallback.');
   }
 
-  let hasF16 = false;
-  try {
-    hasF16 = Boolean(adapter.features && typeof adapter.features.has === 'function' && adapter.features.has('shader-f16'));
-  } catch (_) {
-    hasF16 = false;
-  }
+  return adapter;
+}
 
-  return { adapter, hasF16 };
+async function disposeExistingPipeline() {
+  if (!generator) return;
+  const oldPipeline = generator;
+  generator = null;
+  loadedOnnxFiles = [];
+  try {
+    if (typeof oldPipeline.dispose === 'function') {
+      await oldPipeline.dispose();
+    }
+  } catch (_) {
+    // Ignore disposal errors so a clean reload can still proceed
+  }
 }
 
 async function loadModel() {
-  if (isLoadingModel || generator) return;
+  if (isLoadingModel || isRunningInference) return;
 
   isLoadingModel = true;
   loadModelBtn.disabled = true;
@@ -712,17 +722,24 @@ async function loadModel() {
       return;
     }
 
-    setStatus(modelStatusBox, 'Checking WebGPU availability before downloading model...', 'muted');
-    const { hasF16 } = await requireWebGpuAdapterForModel();
-    const chosenDtype = hasF16 ? 'q4f16' : 'q4';
-    activeDtype = chosenDtype;
+    if (generator) {
+      setStatus(modelStatusBox, 'Disposing previous WebGPU pipeline before loading dtype: "' + MODEL_DTYPE + '"...', 'warn');
+      await disposeExistingPipeline();
+    }
 
+    setStatus(modelStatusBox, 'Checking WebGPU availability before downloading model...', 'muted');
+    await requireWebGpuAdapterForModel();
+    const chosenDtype = MODEL_DTYPE;
+    activeDtype = chosenDtype;
+    const observedOnnxFiles = new Set();
+
+    modelDtypeTag.textContent = 'WebGPU · dtype: ' + chosenDtype;
     setStatus(
       modelStatusBox,
       'Loading ' + MODEL_ID + ' on WebGPU (device: "webgpu", dtype: "' + chosenDtype + '")...',
       'warn'
     );
-    renderProgress('Starting download (' + chosenDtype + ')...');
+    renderProgress('Starting download (dtype: ' + chosenDtype + ')...');
 
     const startTime = performance.now();
 
@@ -732,6 +749,9 @@ async function loadModel() {
       progress_callback: (info) => {
         if (!info || typeof info !== 'object') return;
         const fileKey = info.file || info.name || 'model';
+        if (typeof info.file === 'string' && info.file.toLowerCase().includes('.onnx')) {
+          observedOnnxFiles.add(info.file);
+        }
         const prev = fileStates.get(fileKey) || {};
 
         if (info.status === 'initiate') {
@@ -761,33 +781,47 @@ async function loadModel() {
         } else if (info.status === 'ready') {
           progressBarFill.style.width = '100%';
           progressPercent.textContent = '100%';
-          progressLabel.textContent = 'WebGPU pipeline ready';
+          progressLabel.textContent = 'WebGPU pipeline ready (dtype: ' + chosenDtype + ')';
         }
       }
     });
 
+    loadedOnnxFiles = Array.from(observedOnnxFiles);
+    const unexpectedVariant = loadedOnnxFiles.find((file) => /q4f16|fp16/i.test(file));
+    if (unexpectedVariant) {
+      await disposeExistingPipeline();
+      throw new Error(
+        'Expected dtype "' + chosenDtype + '" (model_q4.onnx), but unexpected ONNX variant was loaded: ' + unexpectedVariant
+      );
+    }
+
     const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(1);
+    const onnxSummary = loadedOnnxFiles.length > 0 ? ' [' + loadedOnnxFiles.join(', ') + ']' : '';
     progressBarFill.style.width = '100%';
     progressPercent.textContent = '100%';
-    progressLabel.textContent = 'Model ready on WebGPU (' + elapsedSec + 's)';
+    progressLabel.textContent = 'Model ready on WebGPU · dtype: ' + chosenDtype + ' (' + elapsedSec + 's)';
+    modelDtypeTag.textContent = 'WebGPU · dtype: ' + chosenDtype + ' (active)';
 
     setStatus(
       modelStatusBox,
-      'READY: Loaded ' + MODEL_ID + ' on WebGPU (dtype: "' + chosenDtype + '") in ' + elapsedSec + 's. Press "Run Hindi Test" or "Run Model Sanity Check".',
+      'READY: Loaded ' + MODEL_ID + ' on WebGPU with dtype: "' + chosenDtype + '"' + onnxSummary + ' in ' + elapsedSec + 's. Press "Run Hindi Test" or "Run Model Sanity Check".',
       'good'
     );
-    setStatus(inferenceStatusBox, 'Ready. Press "Run Hindi Test" to run WebGPU text generation.', 'muted');
-    setStatus(sanityStatusBox, 'Ready. Press "Run Model Sanity Check" to run sequential English & Hindi tests on the loaded pipeline.', 'muted');
-    loadModelBtn.textContent = 'Model Loaded';
+    setStatus(inferenceStatusBox, 'Ready (dtype: "' + chosenDtype + '"). Press "Run Hindi Test" to run WebGPU text generation.', 'muted');
+    setStatus(sanityStatusBox, 'Ready (dtype: "' + chosenDtype + '"). Press "Run Model Sanity Check" to run sequential English & Hindi tests on the loaded pipeline.', 'muted');
+    loadModelBtn.textContent = 'Reload AI Model (q4)';
+    loadModelBtn.disabled = false;
     runHindiBtn.disabled = false;
     runSanityBtn.disabled = false;
   } catch (error) {
-    generator = null;
+    await disposeExistingPipeline();
     const msg = error && error.message ? error.message : String(error);
-    setStatus(modelStatusBox, 'FAIL: WebGPU model loading failed — ' + msg, 'bad');
+    modelDtypeTag.textContent = 'WebGPU · dtype: ' + MODEL_DTYPE + ' (failed)';
+    setStatus(modelStatusBox, 'FAIL: WebGPU model loading failed (dtype: "' + MODEL_DTYPE + '") — ' + msg, 'bad');
     setStatus(inferenceStatusBox, 'FAIL: Cannot run inference because model failed to load on WebGPU.', 'bad');
     setStatus(sanityStatusBox, 'FAIL: Cannot run sanity check because model failed to load on WebGPU.', 'bad');
-    showError(error, 'Model Loading (device: "webgpu", dtype: "' + (activeDtype || 'unknown') + '")');
+    showError(error, 'Model Loading (device: "webgpu", dtype: "' + MODEL_DTYPE + '")');
+    loadModelBtn.textContent = 'Load AI Model';
     loadModelBtn.disabled = false;
     runHindiBtn.disabled = true;
     runSanityBtn.disabled = true;
@@ -826,10 +860,123 @@ function extractAssistantOutput(result, fallbackPrompt) {
   return '';
 }
 
+function checkCorruptionOrGibberish(text) {
+  if (!text || !text.trim()) {
+    return 'Output is empty.';
+  }
+  if (text.includes('\uFFFD')) {
+    return 'Output contains Unicode replacement characters (U+FFFD).';
+  }
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(text)) {
+    return 'Output contains unexpected control characters.';
+  }
+  if (/(\S)\1{7,}/.test(text)) {
+    return 'Output contains repetitive character gibberish.';
+  }
+  return null;
+}
+
+function validateSanityOutput(testKey, text) {
+  const corruption = checkCorruptionOrGibberish(text);
+  if (corruption) {
+    return { valid: false, reason: corruption };
+  }
+
+  if (testKey === 'test1_english') {
+    const normalized = text
+      .toLowerCase()
+      .replace(/["'`*_.,!?;:()\[\]{}]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (normalized === 'hello world test') {
+      return { valid: true, detail: 'Exact match ("Hello World Test")' };
+    }
+
+    const words = normalized ? normalized.split(' ') : [];
+    const letters = text.match(/\p{L}/gu) || [];
+    const latinLetters = text.match(/[A-Za-z]/g) || [];
+    const latinRatio = letters.length > 0 ? latinLetters.length / letters.length : 0;
+
+    if (
+      /hello\s+world\s+test/i.test(normalized) &&
+      words.length <= 12 &&
+      latinRatio >= 0.7
+    ) {
+      return { valid: true, detail: 'Meaningful English output containing "Hello World Test"' };
+    }
+
+    return {
+      valid: false,
+      reason: 'Output is gibberish or did not produce the expected English phrase "Hello World Test".'
+    };
+  }
+
+  if (testKey === 'test2_hindi') {
+    const devanagariChars = text.match(/[\u0900-\u097F]/g) || [];
+    const allLetters = text.match(/\p{L}/gu) || [];
+    const devanagariRatio = allLetters.length > 0 ? devanagariChars.length / allLetters.length : 0;
+
+    if (devanagariChars.length < 8 || devanagariRatio < 0.5) {
+      return {
+        valid: false,
+        reason: 'Output is not valid Devanagari Hindi (gibberish or wrong script).'
+      };
+    }
+
+    const normalizedHindi = text
+      .replace(/[।.,!?"'`()\[\]{}]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (normalizedHindi === 'नमस्ते भारत एक सुंदर देश है') {
+      return { valid: true, detail: 'Exact Hindi sentence match' };
+    }
+
+    const expectedKeywords = ['नमस्ते', 'भारत', 'सुंदर', 'देश'];
+    const matchedCount = expectedKeywords.filter((word) => normalizedHindi.includes(word)).length;
+    if (matchedCount >= 3) {
+      return {
+        valid: true,
+        detail: 'Meaningful Hindi output (' + matchedCount + '/4 expected words matched)'
+      };
+    }
+
+    return {
+      valid: false,
+      reason: 'Output did not produce the expected Hindi sentence ("नमस्ते, भारत एक सुंदर देश है।").'
+    };
+  }
+
+  return { valid: false, reason: 'Unknown sanity test key.' };
+}
+
+function validateHindiRewriteOutput(text) {
+  const corruption = checkCorruptionOrGibberish(text);
+  if (corruption) {
+    return { valid: false, reason: corruption };
+  }
+
+  const devanagariChars = text.match(/[\u0900-\u097F]/g) || [];
+  const allLetters = text.match(/\p{L}/gu) || [];
+  const devanagariWords = text.match(/[\u0900-\u097F]{2,}/g) || [];
+  const devanagariRatio = allLetters.length > 0 ? devanagariChars.length / allLetters.length : 0;
+
+  if (devanagariChars.length < 12 || devanagariWords.length < 3 || devanagariRatio < 0.5) {
+    return {
+      valid: false,
+      reason: 'Generated output is not meaningful Devanagari Hindi (possible gibberish).'
+    };
+  }
+
+  return { valid: true, detail: 'Meaningful Hindi output verified' };
+}
+
 async function runHindiTest() {
   if (!generator || isRunningInference || isLoadingModel) return;
 
   isRunningInference = true;
+  loadModelBtn.disabled = true;
   runHindiBtn.disabled = true;
   runSanityBtn.disabled = true;
   clearResultsBtn.disabled = true;
@@ -837,7 +984,7 @@ async function runHindiTest() {
 
   setStatus(
     inferenceStatusBox,
-    'Running real WebGPU inference (max_new_tokens: ' + MAX_NEW_TOKENS + ')...',
+    'Running real WebGPU inference (dtype: "' + activeDtype + '", max_new_tokens: ' + MAX_NEW_TOKENS + ')...',
     'warn'
   );
   setStatus(generatedOutputBox, 'Generating Hindi output on WebGPU...', 'muted');
@@ -878,19 +1025,32 @@ async function runHindiTest() {
       throw new Error('Inference completed without throwing, but generated output was empty.');
     }
 
+    const validation = validateHindiRewriteOutput(outputText);
+    if (!validation.valid) {
+      setStatus(generatedOutputBox, outputText, 'bad', 'hindi-text');
+      setStatus(
+        inferenceStatusBox,
+        'FAIL: Output failed meaningfulness check in ' + elapsedSec + 's (dtype: "' + activeDtype + '") — ' + validation.reason,
+        'bad'
+      );
+      showError(new Error(validation.reason), 'WebGPU Hindi Inference Validation (' + MODEL_ID + ', dtype: "' + activeDtype + '")');
+      return;
+    }
+
     setStatus(generatedOutputBox, outputText, 'good', 'hindi-text');
     setStatus(
       inferenceStatusBox,
-      'PASS: WebGPU inference succeeded in ' + elapsedSec + 's using ' + usedMode + ' (dtype: ' + activeDtype + ', limit: ' + MAX_NEW_TOKENS + ' new tokens).',
+      'PASS: WebGPU inference succeeded in ' + elapsedSec + 's using ' + usedMode + ' (dtype: "' + activeDtype + '", limit: ' + MAX_NEW_TOKENS + ' new tokens).',
       'good'
     );
   } catch (error) {
     const msg = error && error.message ? error.message : String(error);
     setStatus(inferenceStatusBox, 'FAIL: WebGPU inference error — ' + msg, 'bad');
     setStatus(generatedOutputBox, 'No valid output generated.', 'bad');
-    showError(error, 'WebGPU Inference (' + MODEL_ID + ')');
+    showError(error, 'WebGPU Inference (' + MODEL_ID + ', dtype: "' + activeDtype + '")');
   } finally {
     isRunningInference = false;
+    loadModelBtn.disabled = false;
     runHindiBtn.disabled = !generator;
     runSanityBtn.disabled = !generator;
     clearResultsBtn.disabled = false;
@@ -904,6 +1064,7 @@ async function runSanityCheck() {
   if (!generator || isRunningInference || isLoadingModel) return;
 
   isRunningInference = true;
+  loadModelBtn.disabled = true;
   runHindiBtn.disabled = true;
   runSanityBtn.disabled = true;
   clearResultsBtn.disabled = true;
@@ -924,7 +1085,7 @@ async function runSanityCheck() {
 
   setStatus(
     sanityStatusBox,
-    'Running sequential sanity check on loaded WebGPU pipeline (max_new_tokens: ' + SANITY_MAX_NEW_TOKENS + ', do_sample: false)...',
+    'Running sequential sanity check on loaded WebGPU pipeline (dtype: "' + activeDtype + '", max_new_tokens: ' + SANITY_MAX_NEW_TOKENS + ', do_sample: false)...',
     'warn'
   );
   sanityEnTimeTag.textContent = 'Pending';
@@ -937,7 +1098,9 @@ async function runSanityCheck() {
 
   const rawDiagnosticBundle = {
     model: MODEL_ID,
+    device: 'webgpu',
     dtype: activeDtype,
+    loaded_onnx_files: loadedOnnxFiles,
     settings: {
       max_new_tokens: SANITY_MAX_NEW_TOKENS,
       do_sample: false,
@@ -958,7 +1121,7 @@ async function runSanityCheck() {
         { role: 'user', content: test.user }
       ];
 
-      setStatus(sanityStatusBox, 'Running ' + test.label + '...', 'warn');
+      setStatus(sanityStatusBox, 'Running ' + test.label + ' (dtype: "' + activeDtype + '")...', 'warn');
       ui.timeTag.textContent = 'Running...';
       setStatus(ui.statusBox, 'Generating via messages chat template...', 'warn');
       setStatus(ui.decodedBox, 'Generating...', 'muted');
@@ -973,21 +1136,41 @@ async function runSanityCheck() {
 
         const stepSec = ((performance.now() - stepStart) / 1000).toFixed(2);
         const decodedText = extractAssistantOutput(rawResult, null);
+        const validation = validateSanityOutput(test.key, decodedText);
 
         rawDiagnosticBundle.results[test.key] = {
           elapsed_seconds: Number(stepSec),
+          validation: validation,
           decoded_assistant_text: decodedText,
           raw_result: rawResult
         };
 
-        if (!decodedText) {
-          throw new Error('Model returned empty assistant output.');
-        }
-
-        passedCount += 1;
         ui.timeTag.textContent = stepSec + 's';
-        setStatus(ui.statusBox, 'PASS: Generated assistant output in ' + stepSec + 's.', 'good');
-        setStatus(ui.decodedBox, decodedText, 'good', test.isHindi ? 'hindi-text' : '');
+
+        if (!validation.valid) {
+          setStatus(
+            ui.statusBox,
+            'FAIL (' + stepSec + 's): ' + validation.reason,
+            'bad'
+          );
+          setStatus(
+            ui.decodedBox,
+            decodedText || '(empty output)',
+            'bad',
+            test.isHindi ? 'hindi-text' : ''
+          );
+          errorEntries.push(
+            formatErrorDetails(new Error(validation.reason), 'Sanity Check Validation — ' + test.label)
+          );
+        } else {
+          passedCount += 1;
+          setStatus(
+            ui.statusBox,
+            'PASS (' + stepSec + 's): ' + validation.detail + '.',
+            'good'
+          );
+          setStatus(ui.decodedBox, decodedText, 'good', test.isHindi ? 'hindi-text' : '');
+        }
       } catch (error) {
         const stepSec = ((performance.now() - stepStart) / 1000).toFixed(2);
         const msg = error && error.message ? error.message : String(error);
@@ -1021,18 +1204,19 @@ async function runSanityCheck() {
     if (passedCount === SANITY_TESTS.length) {
       setStatus(
         sanityStatusBox,
-        'PASS: Both sanity tests generated output sequentially in ' + totalSec + 's (reused loaded WebGPU pipeline).',
+        'PASS: Both sanity tests produced meaningful output sequentially in ' + totalSec + 's (dtype: "' + activeDtype + '", reused loaded WebGPU pipeline).',
         'good'
       );
     } else {
       setStatus(
         sanityStatusBox,
-        'FAIL: ' + passedCount + ' of ' + SANITY_TESTS.length + ' sanity tests generated output (' + totalSec + 's). Check test errors and raw output below.',
+        'FAIL: ' + passedCount + ' of ' + SANITY_TESTS.length + ' sanity tests passed meaningfulness validation (' + totalSec + 's, dtype: "' + activeDtype + '"). Inspect decoded & raw output below.',
         'bad'
       );
     }
   } finally {
     isRunningInference = false;
+    loadModelBtn.disabled = false;
     runHindiBtn.disabled = !generator;
     runSanityBtn.disabled = !generator;
     clearResultsBtn.disabled = false;
