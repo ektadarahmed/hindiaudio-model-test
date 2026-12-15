@@ -163,6 +163,10 @@ button:disabled {
   background: #2563eb;
   color: #ffffff;
 }
+.btn-plain {
+  background: #0d9488;
+  color: #ffffff;
+}
 .btn-secondary {
   background: #242e42;
   border-color: #3d4b66;
@@ -270,6 +274,7 @@ button:disabled {
     <button id="load-model-btn" class="btn-primary" type="button">Load AI Model</button>
     <button id="run-hindi-btn" class="btn-run" type="button" disabled>Run Hindi Test</button>
     <button id="run-sanity-btn" class="btn-sanity" type="button" disabled>Run Model Sanity Check</button>
+    <button id="run-plain-btn" class="btn-plain" type="button" disabled>Run Plain-Text Model Test</button>
     <button id="clear-results-btn" class="btn-secondary" type="button">Clear Results</button>
   </div>
 
@@ -380,6 +385,43 @@ button:disabled {
 
   <hr class="section-divider">
 
+  <h2>Plain-Text Model Test (No Chat Template)</h2>
+  <span class="subtitle">Reuses the loaded WebGPU pipeline with plain string input &ldquo;Write exactly: Hello World Test&rdquo; (max_new_tokens: 20, do_sample: false) to isolate chat-template vs model/tokenizer/ONNX issues.</span>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Plain-Text Test Status</b>
+      <span class="tag" id="plain-time">Idle</span>
+    </div>
+    <div id="plain-status" class="status muted">Waiting for model to load.</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Final Decoded Text</b>
+      <span class="tag">Extracted</span>
+    </div>
+    <div id="plain-decoded-output" class="status muted">No output yet.</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Token IDs &amp; Separate Tokenizer Decode</b>
+      <span class="tag">Tokenizer</span>
+    </div>
+    <div id="plain-tokens-output" class="status muted mono raw-box">No token IDs captured yet.</div>
+  </section>
+
+  <section class="card">
+    <div class="step-title">
+      <b>Complete Raw Returned Object</b>
+      <span class="tag">Raw JSON</span>
+    </div>
+    <div id="plain-raw-output" class="status muted mono raw-box">No raw generation output yet.</div>
+  </section>
+
+  <hr class="section-divider">
+
   <h2>WebGPU Device Diagnostic</h2>
   <span class="subtitle">Independent browser &amp; GPU hardware compatibility checks</span>
 
@@ -474,10 +516,14 @@ const SANITY_TESTS = [
   }
 ];
 
+const PLAIN_TEXT_PROMPT = 'Write exactly: Hello World Test';
+const PLAIN_TEXT_MAX_NEW_TOKENS = 20;
+
 // DOM Elements — Model Test
 const loadModelBtn = document.getElementById('load-model-btn');
 const runHindiBtn = document.getElementById('run-hindi-btn');
 const runSanityBtn = document.getElementById('run-sanity-btn');
+const runPlainBtn = document.getElementById('run-plain-btn');
 const clearResultsBtn = document.getElementById('clear-results-btn');
 const runtimeStatusBox = document.getElementById('runtime-status');
 const modelDtypeTag = document.getElementById('model-dtype-tag');
@@ -502,6 +548,13 @@ const sanityHiTimeTag = document.getElementById('sanity-hi-time');
 const sanityHiStatusBox = document.getElementById('sanity-hi-status');
 const sanityHiDecodedBox = document.getElementById('sanity-hi-decoded');
 const sanityRawOutputBox = document.getElementById('sanity-raw-output');
+
+// DOM Elements — Plain-Text Model Test
+const plainTimeTag = document.getElementById('plain-time');
+const plainStatusBox = document.getElementById('plain-status');
+const plainDecodedBox = document.getElementById('plain-decoded-output');
+const plainTokensBox = document.getElementById('plain-tokens-output');
+const plainRawBox = document.getElementById('plain-raw-output');
 
 // DOM Elements — WebGPU Diagnostic
 const diagnosticBtn = document.getElementById('test');
@@ -577,10 +630,21 @@ function clearError() {
 }
 
 function safeStringify(value) {
+  const seen = new WeakSet();
   try {
     return JSON.stringify(
       value,
-      (_key, val) => (typeof val === 'bigint' ? val.toString() : val),
+      (_key, val) => {
+        if (typeof val === 'bigint') return val.toString();
+        if (ArrayBuffer.isView(val)) {
+          return Array.from(val, (item) => (typeof item === 'bigint' ? item.toString() : item));
+        }
+        if (val && typeof val === 'object') {
+          if (seen.has(val)) return '[Circular]';
+          seen.add(val);
+        }
+        return val;
+      },
       2
     );
   } catch (err) {
@@ -666,6 +730,7 @@ async function loadModel() {
   loadModelBtn.disabled = true;
   runHindiBtn.disabled = true;
   runSanityBtn.disabled = true;
+  runPlainBtn.disabled = true;
   clearResultsBtn.disabled = true;
   clearError();
 
@@ -804,15 +869,17 @@ async function loadModel() {
 
     setStatus(
       modelStatusBox,
-      'READY: Loaded ' + MODEL_ID + ' on WebGPU with dtype: "' + chosenDtype + '"' + onnxSummary + ' in ' + elapsedSec + 's. Press "Run Hindi Test" or "Run Model Sanity Check".',
+      'READY: Loaded ' + MODEL_ID + ' on WebGPU with dtype: "' + chosenDtype + '"' + onnxSummary + ' in ' + elapsedSec + 's. Press any test button to run inference.',
       'good'
     );
     setStatus(inferenceStatusBox, 'Ready (dtype: "' + chosenDtype + '"). Press "Run Hindi Test" to run WebGPU text generation.', 'muted');
     setStatus(sanityStatusBox, 'Ready (dtype: "' + chosenDtype + '"). Press "Run Model Sanity Check" to run sequential English & Hindi tests on the loaded pipeline.', 'muted');
+    setStatus(plainStatusBox, 'Ready (dtype: "' + chosenDtype + '"). Press "Run Plain-Text Model Test" to test plain-string generation without chat template.', 'muted');
     loadModelBtn.textContent = 'Reload AI Model (q4)';
     loadModelBtn.disabled = false;
     runHindiBtn.disabled = false;
     runSanityBtn.disabled = false;
+    runPlainBtn.disabled = false;
   } catch (error) {
     await disposeExistingPipeline();
     const msg = error && error.message ? error.message : String(error);
@@ -820,11 +887,13 @@ async function loadModel() {
     setStatus(modelStatusBox, 'FAIL: WebGPU model loading failed (dtype: "' + MODEL_DTYPE + '") — ' + msg, 'bad');
     setStatus(inferenceStatusBox, 'FAIL: Cannot run inference because model failed to load on WebGPU.', 'bad');
     setStatus(sanityStatusBox, 'FAIL: Cannot run sanity check because model failed to load on WebGPU.', 'bad');
+    setStatus(plainStatusBox, 'FAIL: Cannot run plain-text test because model failed to load on WebGPU.', 'bad');
     showError(error, 'Model Loading (device: "webgpu", dtype: "' + MODEL_DTYPE + '")');
     loadModelBtn.textContent = 'Load AI Model';
     loadModelBtn.disabled = false;
     runHindiBtn.disabled = true;
     runSanityBtn.disabled = true;
+    runPlainBtn.disabled = true;
   } finally {
     isLoadingModel = false;
     clearResultsBtn.disabled = false;
@@ -834,6 +903,28 @@ async function loadModel() {
 // ---------------------------------------------------------------------------
 // 3. Real Browser-Side WebGPU Hindi Inference Test
 // ---------------------------------------------------------------------------
+function extractMessageContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object') {
+          if (typeof part.text === 'string') return part.text;
+          if (typeof part.content === 'string') return part.content;
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .join('');
+  }
+  if (content && typeof content === 'object') {
+    if (typeof content.text === 'string') return content.text;
+    if (typeof content.content === 'string') return content.content;
+  }
+  return '';
+}
+
 function extractAssistantOutput(result, fallbackPrompt) {
   const first = Array.isArray(result) ? result[0] : result;
   if (!first) return '';
@@ -842,8 +933,9 @@ function extractAssistantOutput(result, fallbackPrompt) {
   if (Array.isArray(gen)) {
     for (let i = gen.length - 1; i >= 0; i--) {
       const msg = gen[i];
-      if (msg && msg.role === 'assistant' && typeof msg.content === 'string') {
-        return msg.content.trim();
+      if (msg && msg.role === 'assistant') {
+        const extracted = extractMessageContent(msg.content);
+        if (extracted) return extracted.trim();
       }
     }
     return '';
@@ -855,6 +947,11 @@ function extractAssistantOutput(result, fallbackPrompt) {
       text = text.slice(fallbackPrompt.length);
     }
     return text.trim();
+  }
+
+  if (gen && typeof gen === 'object') {
+    const extracted = extractMessageContent(gen.content !== undefined ? gen.content : gen.text);
+    return extracted ? extracted.trim() : '';
   }
 
   return '';
@@ -979,6 +1076,7 @@ async function runHindiTest() {
   loadModelBtn.disabled = true;
   runHindiBtn.disabled = true;
   runSanityBtn.disabled = true;
+  runPlainBtn.disabled = true;
   clearResultsBtn.disabled = true;
   clearError();
 
@@ -1053,6 +1151,7 @@ async function runHindiTest() {
     loadModelBtn.disabled = false;
     runHindiBtn.disabled = !generator;
     runSanityBtn.disabled = !generator;
+    runPlainBtn.disabled = !generator;
     clearResultsBtn.disabled = false;
   }
 }
@@ -1067,6 +1166,7 @@ async function runSanityCheck() {
   loadModelBtn.disabled = true;
   runHindiBtn.disabled = true;
   runSanityBtn.disabled = true;
+  runPlainBtn.disabled = true;
   clearResultsBtn.disabled = true;
   clearError();
 
@@ -1219,6 +1319,263 @@ async function runSanityCheck() {
     loadModelBtn.disabled = false;
     runHindiBtn.disabled = !generator;
     runSanityBtn.disabled = !generator;
+    runPlainBtn.disabled = !generator;
+    clearResultsBtn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3c. Plain-Text Model Test (No Chat Template, reuses loaded pipeline)
+// ---------------------------------------------------------------------------
+function flattenTokenIds(value) {
+  const out = [];
+  function walk(node) {
+    if (node === null || node === undefined) return;
+    if (typeof node === 'number' && Number.isFinite(node)) {
+      out.push(node);
+    } else if (typeof node === 'bigint') {
+      out.push(Number(node));
+    } else if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+    } else if (ArrayBuffer.isView(node)) {
+      for (let i = 0; i < node.length; i++) {
+        out.push(typeof node[i] === 'bigint' ? Number(node[i]) : Number(node[i]));
+      }
+    } else if (typeof node === 'object') {
+      if (typeof node.tolist === 'function') {
+        walk(node.tolist());
+      } else if (node.data && ArrayBuffer.isView(node.data)) {
+        walk(node.data);
+      }
+    }
+  }
+  walk(value);
+  return out;
+}
+
+function validatePlainTextOutput(decodedText) {
+  const corruption = checkCorruptionOrGibberish(decodedText);
+  if (corruption) {
+    return { valid: false, reason: corruption };
+  }
+  if (decodedText.includes('[object Object]')) {
+    return { valid: false, reason: 'Output contains "[object Object]" serialization error.' };
+  }
+
+  const normalized = decodedText
+    .toLowerCase()
+    .replace(/["'`*_.,!?;:()\[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (/hello\s+world\s+test/i.test(normalized)) {
+    return { valid: true, detail: 'Output contains "Hello World Test"' };
+  }
+
+  // Check if clearly meaningful English response (not random token gibberish)
+  const allLetters = decodedText.match(/\p{L}/gu) || [];
+  const latinLetters = decodedText.match(/[A-Za-z]/g) || [];
+  const latinRatio = allLetters.length > 0 ? latinLetters.length / allLetters.length : 0;
+  const nonWsChars = decodedText.replace(/\s+/g, '');
+  const symbolChars = nonWsChars.replace(/[A-Za-z0-9.,!?;:'"()-]/g, '');
+  const symbolRatio = nonWsChars.length > 0 ? symbolChars.length / nonWsChars.length : 1;
+  const englishWords = decodedText.match(/[A-Za-z]{2,}/g) || [];
+  const distinctWords = new Set(englishWords.map((w) => w.toLowerCase()));
+  const wordsWithVowels = englishWords.filter((w) => /[aeiouy]/i.test(w));
+  const repeatedWordLoop = /\b([A-Za-z]+)(?:\s+\1){3,}\b/i.test(decodedText);
+
+  if (
+    latinLetters.length >= 6 &&
+    latinRatio >= 0.8 &&
+    symbolRatio <= 0.3 &&
+    distinctWords.size >= 2 &&
+    wordsWithVowels.length >= 2 &&
+    !repeatedWordLoop
+  ) {
+    return {
+      valid: true,
+      detail: 'Clearly meaningful English response generated (did not contain exact "Hello World Test")'
+    };
+  }
+
+  return {
+    valid: false,
+    reason: 'Output does not contain "Hello World Test" and appears to be gibberish or non-meaningful tokens.'
+  };
+}
+
+async function runPlainTextTest() {
+  if (!generator || isRunningInference || isLoadingModel) return;
+
+  isRunningInference = true;
+  loadModelBtn.disabled = true;
+  runHindiBtn.disabled = true;
+  runSanityBtn.disabled = true;
+  runPlainBtn.disabled = true;
+  clearResultsBtn.disabled = true;
+  clearError();
+
+  plainTimeTag.textContent = 'Running...';
+  setStatus(
+    plainStatusBox,
+    'Running plain-text test (no chat template, dtype: "' + activeDtype + '", max_new_tokens: ' + PLAIN_TEXT_MAX_NEW_TOKENS + ', do_sample: false)...',
+    'warn'
+  );
+  setStatus(plainDecodedBox, 'Generating...', 'muted');
+  setStatus(plainTokensBox, 'Capturing token IDs...', 'muted', 'mono raw-box');
+  setStatus(plainRawBox, 'Waiting for raw generation result...', 'muted', 'mono raw-box');
+
+  const capturedPromptIds = [];
+  const capturedGeneratedIds = [];
+  let putCallCount = 0;
+
+  const tokenCollectorStreamer = {
+    put(value) {
+      const ids = flattenTokenIds(value);
+      if (putCallCount === 0) {
+        capturedPromptIds.push(...ids);
+      } else {
+        capturedGeneratedIds.push(...ids);
+      }
+      putCallCount += 1;
+    },
+    end() {}
+  };
+
+  const startTime = performance.now();
+
+  try {
+    // Plain string input ONLY — do NOT use messages/chat template
+    const rawResult = await generator(PLAIN_TEXT_PROMPT, {
+      max_new_tokens: PLAIN_TEXT_MAX_NEW_TOKENS,
+      do_sample: false,
+      streamer: tokenCollectorStreamer
+    });
+
+    const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(2);
+    plainTimeTag.textContent = elapsedSec + 's';
+
+    // Show complete raw returned object using safe JSON serialization
+    setStatus(plainRawBox, safeStringify(rawResult), '', 'mono raw-box');
+
+    // Extract decoded text safely (handles string, message array, or message object)
+    const firstItem = Array.isArray(rawResult) ? rawResult[0] : rawResult;
+    const rawGenField = firstItem ? firstItem.generated_text : undefined;
+    const outputShape = Array.isArray(rawGenField)
+      ? 'chat-message-array'
+      : (typeof rawGenField === 'string' ? 'string' : typeof rawGenField);
+
+    const decodedText = extractAssistantOutput(rawResult, PLAIN_TEXT_PROMPT);
+
+    // Inspect token IDs & decode separately with the model tokenizer
+    const tokenDiagnostics = {
+      prompt: PLAIN_TEXT_PROMPT,
+      returned_generated_text_type: outputShape,
+      streamer_calls: putCallCount,
+      prompt_token_ids: capturedPromptIds,
+      generated_token_ids: capturedGeneratedIds
+    };
+
+    const tokenizer = generator.tokenizer || null;
+    if (tokenizer) {
+      try {
+        if (capturedPromptIds.length === 0 && typeof tokenizer.encode === 'function') {
+          tokenDiagnostics.prompt_token_ids = flattenTokenIds(tokenizer.encode(PLAIN_TEXT_PROMPT));
+          tokenDiagnostics.prompt_token_ids_source = 'tokenizer.encode(prompt)';
+        } else {
+          tokenDiagnostics.prompt_token_ids_source = 'live_generation_streamer';
+        }
+
+        if (typeof tokenizer.decode === 'function') {
+          if (tokenDiagnostics.prompt_token_ids.length > 0) {
+            tokenDiagnostics.prompt_decoded_by_tokenizer = tokenizer.decode(
+              tokenDiagnostics.prompt_token_ids,
+              { skip_special_tokens: false }
+            );
+          }
+
+          if (capturedGeneratedIds.length > 0) {
+            tokenDiagnostics.generated_token_ids_source = 'live_generation_streamer';
+            tokenDiagnostics.generated_decoded_raw = tokenizer.decode(
+              capturedGeneratedIds,
+              { skip_special_tokens: false }
+            );
+            tokenDiagnostics.generated_decoded_clean = tokenizer.decode(
+              capturedGeneratedIds,
+              { skip_special_tokens: true }
+            );
+            tokenDiagnostics.generated_token_breakdown = capturedGeneratedIds.map((id) => ({
+              id,
+              text: tokenizer.decode([id], { skip_special_tokens: false })
+            }));
+          } else if (firstItem && firstItem.generated_token_ids) {
+            const directIds = flattenTokenIds(firstItem.generated_token_ids);
+            tokenDiagnostics.generated_token_ids = directIds;
+            tokenDiagnostics.generated_token_ids_source = 'result.generated_token_ids';
+            tokenDiagnostics.generated_decoded_raw = tokenizer.decode(
+              directIds,
+              { skip_special_tokens: false }
+            );
+            tokenDiagnostics.generated_decoded_clean = tokenizer.decode(
+              directIds,
+              { skip_special_tokens: true }
+            );
+          } else if (decodedText && typeof tokenizer.encode === 'function') {
+            const reencoded = flattenTokenIds(tokenizer.encode(decodedText));
+            tokenDiagnostics.generated_token_ids = reencoded;
+            tokenDiagnostics.generated_token_ids_source = 'fallback_reencode_of_decoded_text';
+            tokenDiagnostics.generated_decoded_clean = tokenizer.decode(
+              reencoded,
+              { skip_special_tokens: true }
+            );
+          }
+        }
+      } catch (tokErr) {
+        tokenDiagnostics.tokenizer_decode_error =
+          tokErr && tokErr.message ? tokErr.message : String(tokErr);
+      }
+    } else {
+      tokenDiagnostics.note = 'generator.tokenizer is not exposed on this pipeline instance.';
+    }
+
+    setStatus(plainTokensBox, safeStringify(tokenDiagnostics), '', 'mono raw-box');
+
+    // Validate meaningfulness before marking PASS
+    const validation = validatePlainTextOutput(decodedText);
+    if (!validation.valid) {
+      setStatus(plainDecodedBox, decodedText || '(empty output)', 'bad');
+      setStatus(
+        plainStatusBox,
+        'FAIL (' + elapsedSec + 's, output shape: ' + outputShape + '): ' + validation.reason,
+        'bad'
+      );
+      showError(
+        new Error(validation.reason),
+        'Plain-Text Model Test Validation (' + MODEL_ID + ', dtype: "' + activeDtype + '")'
+      );
+    } else {
+      setStatus(plainDecodedBox, decodedText, 'good');
+      setStatus(
+        plainStatusBox,
+        'PASS (' + elapsedSec + 's, output shape: ' + outputShape + '): ' + validation.detail + '.',
+        'good'
+      );
+    }
+  } catch (error) {
+    const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(2);
+    const msg = error && error.message ? error.message : String(error);
+    plainTimeTag.textContent = elapsedSec + 's';
+    setStatus(plainStatusBox, 'FAIL (' + elapsedSec + 's): ' + msg, 'bad');
+    setStatus(plainDecodedBox, 'No valid output generated.', 'bad');
+    setStatus(plainTokensBox, 'Token capture interrupted by error: ' + msg, 'bad', 'mono raw-box');
+    setStatus(plainRawBox, 'No raw object returned due to error.', 'bad', 'mono raw-box');
+    showError(error, 'Plain-Text Model Test (' + MODEL_ID + ', dtype: "' + activeDtype + '")');
+  } finally {
+    isRunningInference = false;
+    loadModelBtn.disabled = false;
+    runHindiBtn.disabled = !generator;
+    runSanityBtn.disabled = !generator;
+    runPlainBtn.disabled = !generator;
     clearResultsBtn.disabled = false;
   }
 }
@@ -1256,10 +1613,22 @@ function clearResults() {
   setStatus(sanityHiDecodedBox, 'No output yet.', 'muted');
   setStatus(sanityRawOutputBox, 'No raw generation output yet.', 'muted', 'mono raw-box');
 
+  plainTimeTag.textContent = 'Idle';
+  setStatus(
+    plainStatusBox,
+    generator
+      ? 'Ready (dtype: "' + activeDtype + '"). Press "Run Plain-Text Model Test" to test plain-string generation without chat template.'
+      : 'Waiting for model to load.',
+    'muted'
+  );
+  setStatus(plainDecodedBox, 'No output yet.', 'muted');
+  setStatus(plainTokensBox, 'No token IDs captured yet.', 'muted', 'mono raw-box');
+  setStatus(plainRawBox, 'No raw generation output yet.', 'muted', 'mono raw-box');
+
   if (!generator) {
     setStatus(
       modelStatusBox,
-      'Idle. Press "Load AI Model" to download and initialize ' + MODEL_ID + ' on WebGPU.',
+      'Idle. Press "Load AI Model" to download and initialize ' + MODEL_ID + ' on WebGPU (dtype: "' + MODEL_DTYPE + '").',
       'muted'
     );
     progressWrap.classList.remove('visible');
@@ -1488,6 +1857,7 @@ async function runDiagnosticTest() {
 loadModelBtn.addEventListener('click', loadModel);
 runHindiBtn.addEventListener('click', runHindiTest);
 runSanityBtn.addEventListener('click', runSanityCheck);
+runPlainBtn.addEventListener('click', runPlainTextTest);
 clearResultsBtn.addEventListener('click', clearResults);
 diagnosticBtn.addEventListener('click', runDiagnosticTest);
 
